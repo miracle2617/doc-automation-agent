@@ -21,6 +21,8 @@
     out: { ppt: null, word: null, excel: null },
     tab: 'ppt',
     sheetIndex: 0,
+    web: true,
+    webResult: null,
     adv: { author: '', dept: '', key: '' }
   };
 
@@ -31,6 +33,9 @@
       if (raw) state.adv = Object.assign(state.adv, JSON.parse(raw));
       var pack = localStorage.getItem('docauto.pack');
       if (pack) state.packId = pack;
+      var web = localStorage.getItem('docauto.web');
+      if (web === '0') state.web = false;
+      if (web === '1') state.web = true;
     } catch (e) { /* 저장소를 못 쓰는 환경 */ }
     if (!state.packId && ATC.design) state.packId = ATC.design.defaultId();
   }
@@ -38,6 +43,7 @@
     try {
       localStorage.setItem('docauto.prefs', JSON.stringify(state.adv));
       if (state.packId) localStorage.setItem('docauto.pack', state.packId);
+      localStorage.setItem('docauto.web', state.web ? '1' : '0');
     } catch (e) { /* 무시 */ }
   }
 
@@ -129,6 +135,7 @@
     $$('#examples button').forEach(function (b) {
       b.classList.toggle('used', b.getAttribute('data-fill') === state.prompt.trim());
     });
+    paintWebHint();
   }
 
   function paintTargets() {
@@ -136,6 +143,75 @@
       b.setAttribute('aria-pressed', String(!!state.targets[b.getAttribute('data-doc')]));
     });
     $('#packRow').classList.toggle('off', !state.targets.ppt);
+  }
+
+  /* -------------------------------------------------------------- 웹 검색 */
+  function paintWebToggle() {
+    var box = $('#webSearch');
+    if (box) box.checked = !!state.web;
+    var row = $('#webRow');
+    if (row) row.classList.toggle('off', !state.web);
+    var badge = $('#webBadge');
+    if (badge) badge.textContent = state.web ? '공개 API' : '꺼짐';
+    paintWebHint();
+  }
+
+  function paintWebHint() {
+    var el = $('#webHint');
+    if (!el) return;
+    var text = ($('#prompt') && $('#prompt').value) || '';
+    if (!state.web) {
+      el.textContent = '웹 검색을 꺼 두었습니다. 요청과 올린 자료로만 만듭니다.';
+      return;
+    }
+    if (!text.trim()) {
+      el.textContent = '시장·동향·기업·비교 같은 조사 요청이면 공개 자료를 직접 찾아 출처와 함께 넣습니다.';
+      return;
+    }
+    if (ATC.websearch.needsSearch(text)) {
+      var plan = ATC.prompt.parse(text, state.ctx);
+      var q = ATC.websearch.buildQueries(text, plan).queries;
+      el.textContent = '검색 예정: ' + q.join(' · ');
+    } else {
+      el.textContent = '이 요청은 올린 자료 계산이라 웹 검색을 건너뜁니다. 조사가 필요하면 요청에 "동향"이나 "조사"를 넣어 주세요.';
+    }
+  }
+
+  function paintWebProgress(stage, data) {
+    var el = $('#webProgress');
+    if (!el) return;
+    if (!stage) {
+      el.hidden = true;
+      el.innerHTML = '';
+      el.classList.remove('done');
+      return;
+    }
+    var queries = (data && data.queries) || [];
+    var qHtml = queries.length ? '<div class="wp-queries">' + queries.map(function (q) {
+      return '<span>' + C.escHtml(q.q || q) + '</span>';
+    }).join('') + '</div>' : '';
+    el.hidden = false;
+
+    if (stage === 'done') {
+      var w = data || {};
+      var n = (w.items || []).length;
+      var srcs = ATC.websearch.sourceCount(w);
+      var provHtml = (w.providers || []).map(function (p) {
+        var cls = p.count ? ' ok' : (p.status === 'fail' ? ' fail' : '');
+        return '<span class="wp-chip' + cls + '">' + C.escHtml(p.label) +
+          (p.count ? '<b>' + p.count + '</b>' : (p.status === 'fail' ? '<b>실패</b>' : '')) + '</span>';
+      }).join('');
+      el.classList.add('done');
+      el.innerHTML = '<div class="wp-head"><span class="wp-dot"></span><b>' +
+        (n || srcs || (w.stats || []).length ? '웹 자료 ' + n + '건 · 출처 ' + srcs + '곳 반영' : '웹 자료를 찾지 못했습니다') +
+        '</b><em>' + (w.tookMs ? (w.tookMs / 1000).toFixed(1) + '초' : '') + '</em></div>' + qHtml +
+        (provHtml ? '<div class="wp-chips">' + provHtml + '</div>' : '');
+      return;
+    }
+    el.classList.remove('done');
+    el.innerHTML = '<div class="wp-head"><span class="wp-dot"></span><b>' +
+      (stage === 'search' ? '공개 자료를 찾는 중' : '검색어를 만드는 중') + '</b><em>' +
+      queries.length + '개 검색어 · 문헌·백과·통계</em></div>' + qHtml;
   }
 
   /* ---------------------------------------------------------------- 파일 */
@@ -327,7 +403,7 @@
       toast('문서 종류를 하나 이상 골라 주세요.');
       return;
     }
-    setBusy(true, '만드는 중');
+    setBusy(true, state.web ? '자료 찾는 중' : '만드는 중');
     state.out = { ppt: null, word: null, excel: null };
 
     await new Promise(function (r) { setTimeout(r, 30); });
@@ -337,6 +413,37 @@
       plan.department = state.adv.dept || '';
       if (!plan.title) plan.title = '업무 문서';
 
+      /* 웹 자료 — 실제 공개 API 로 찾은 것만 plan.web 에 담는다 */
+      state.webResult = null;
+      plan.web = null;
+      var wantWeb = !!(state.web && ATC.websearch && ATC.websearch.needsSearch(text));
+      if (wantWeb) {
+        var qs = ATC.websearch.buildQueries(text, plan).queries.map(function (q) { return { q: q }; });
+        paintWebProgress('queries', { queries: qs });
+        try {
+          var web = await ATC.websearch.collect(text, plan, {
+            key: state.adv.key || '',
+            onProgress: function (p) {
+              if (p && p.stage === 'done') paintWebProgress('done', p.result);
+              else if (p) paintWebProgress(p.stage, p);
+            }
+          });
+          plan.web = web;
+          state.webResult = web;
+          paintWebProgress('done', web);
+        } catch (err) {
+          plan.web = {
+            attempted: true, error: String(err && err.message || err), queries: qs,
+            items: [], figures: [], stats: [], providers: [], errors: [String(err && err.message || err)]
+          };
+          state.webResult = plan.web;
+          paintWebProgress('done', plan.web);
+        }
+      } else if (state.web === false) {
+        paintWebProgress(null);
+      }
+
+      setBusy(true, '만드는 중');
       var facts = ATC.compose.facts(state.ctx, plan);
       var base = fileBase(plan.title);
       var stamp = C.fmtDate(new Date()).replace(/-/g, '');
@@ -384,9 +491,14 @@
         var r = $('#result');
         if (r && r.scrollIntoView) r.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
-      toast(polished
+      var webNote = '';
+      if (plan.web && plan.web.attempted) {
+        var wn = (plan.web.items || []).length + (plan.web.stats || []).length;
+        webNote = wn ? ' · 웹 자료 ' + wn + '건 반영' : ' · 웹 자료 없음';
+      }
+      toast((polished
         ? '문서를 만들었습니다 · 문장 ' + polished + '곳을 다듬었습니다(숫자는 그대로).'
-        : '문서를 만들었습니다. 미리보기에서 확인하고 내려받으세요.');
+        : '문서를 만들었습니다. 미리보기에서 확인하고 내려받으세요.') + webNote);
     } catch (err) {
       console.error(err);
       toast('문서를 만들지 못했습니다: ' + (err.message || err));
@@ -416,7 +528,12 @@
     var plan = state.plan || {};
     var metaBits = ['<b>' + C.escHtml(plan.title || '') + '</b>'];
     if (state.facts && state.facts.hasData) metaBits.push('자료: ' + C.escHtml(C.truncate(state.facts.sourceLabel, 44)));
-    else metaBits.push('요청만으로 구성 · 수치는 입력 항목');
+    else if (state.webResult && state.webResult.attempted && ATC.websearch.sourceCount(state.webResult)) {
+      metaBits.push('웹 자료 ' + (state.webResult.items || []).length + '건 · 출처 ' + ATC.websearch.sourceCount(state.webResult) + '곳');
+    } else metaBits.push('요청만으로 구성 · 수치는 입력 항목');
+    if (state.webResult && state.webResult.attempted) {
+      metaBits.push('웹 검색 ' + (state.webResult.queries || []).length + '개 검색어 · ' + ((state.webResult.tookMs || 0) / 1000).toFixed(1) + '초');
+    }
     metaBits.push('기준일 ' + C.fmtDate(new Date()));
     $('#previewMeta').innerHTML = metaBits.map(function (m) { return '<span>' + m + '</span>'; }).join('');
 
@@ -432,7 +549,7 @@
       host.appendChild(makeFacts('word', state.out.word.model));
     } else if (state.tab === 'excel' && state.out.excel) {
       host.innerHTML = ATC.preview.excel(state.out.excel.model, state.sheetIndex);
-      $('#previewFoot').innerHTML = '<div>' + state.out.excel.model.sheets.length + '시트 · ' + (state.out.excel.mode === 'judge' ? '판정 수식' : state.out.excel.mode === 'pivot' ? '피벗·대시보드' : state.out.excel.mode === 'data' ? '자료 집계' : '입력 양식') + ' · 수정하면 다시 계산됩니다</div>';
+      $('#previewFoot').innerHTML = '<div>' + state.out.excel.model.sheets.length + '시트 · ' + (state.out.excel.mode === 'judge' ? '판정 수식' : state.out.excel.mode === 'pivot' ? '피벗·대시보드' : state.out.excel.mode === 'data' ? '자료 집계' : state.out.excel.mode === 'web' ? '웹 자료' : '입력 양식') + (state.out.excel.mode === 'web' ? ' · 출처 시트 포함' : ' · 수정하면 다시 계산됩니다') + '</div>';
       host.appendChild(makeFacts('excel', state.out.excel.model));
       $$('.sheet-tab', host).forEach(function (b) {
         b.addEventListener('click', function () {
@@ -457,9 +574,43 @@
     host.appendChild(row);
   }
 
+  function webCard() {
+    var w = state.webResult;
+    if (!w || !w.attempted) return null;
+    var rows = [], seen = {};
+    function add(p, t, u, d) {
+      var k = u || t;
+      if (!k || seen[k]) return;
+      seen[k] = 1;
+      rows.push({ p: p, t: t, u: u, d: d });
+    }
+    (w.items || []).forEach(function (it) { add(it.provider, it.title, it.url, it.date); });
+    (w.stats || []).forEach(function (x) { add(x.source, x.label + ' ' + (x.value || ''), x.url, x.year); });
+
+    var card = document.createElement('div');
+    card.className = 'fact-card';
+    card.style.gridColumn = '1 / -1';
+    var head = '웹 출처 ' + rows.length + '곳';
+    if (!rows.length) {
+      card.innerHTML = '<h4>' + C.escHtml(head) + '</h4><ul class="web-src"><li>' +
+        C.escHtml('검색 결과를 받지 못했습니다. ' + (w.errors || []).join(' / ')) + '</li></ul>';
+      return card;
+    }
+    card.innerHTML = '<h4>' + C.escHtml(head) + ' · ' + C.escHtml((w.queries || []).map(function (q) { return q.q; }).join(' · ')) +
+      '</h4><ul class="web-src">' + rows.slice(0, 10).map(function (r) {
+        var label = C.escHtml(C.truncate((r.p ? r.p + ' · ' : '') + (r.t || ''), 92));
+        var link = r.u ? ' <a href="' + C.escHtml(r.u) + '" target="_blank" rel="noopener">원문</a>' : '';
+        return '<li>' + label + link + '</li>';
+      }).join('') + '</ul>';
+    return card;
+  }
+
   function makeFacts(kind, model) {
     var wrap = document.createElement('div');
     wrap.innerHTML = ATC.preview.facts(kind, model, state.plan);
+    var factsEl = wrap.firstElementChild;
+    var card = webCard();
+    if (card && factsEl) factsEl.appendChild(card);
     return wrap;
   }
 
@@ -475,6 +626,8 @@
     state.files = [];
     state.ctx = null;
     state.out = { ppt: null, word: null, excel: null };
+    state.webResult = null;
+    paintWebProgress(null);
     state.manual = false;
     state.targets = { ppt: true, word: true, excel: true };
     $('#prompt').value = '';
@@ -518,6 +671,15 @@
         paintTargets();
       });
     });
+
+    var webBox = $('#webSearch');
+    if (webBox) {
+      webBox.addEventListener('change', function () {
+        state.web = !!webBox.checked;
+        savePrefs();
+        paintWebToggle();
+      });
+    }
 
     $('#go').addEventListener('click', generate);
     $('#reset').addEventListener('click', reset);
@@ -598,6 +760,7 @@
     }
     paintPack();
     bind();
+    paintWebToggle();
     renderFiles();
     readPrompt();
     paintResult();
@@ -610,6 +773,8 @@
     setPrompt: function (t) { $('#prompt').value = t; readPrompt(); },
     setTargets: function (t) { state.targets = Object.assign({}, state.targets, t); state.manual = true; paintTargets(); },
     setPack: function (id) { state.packId = id; paintPack(); },
+    setWeb: function (on) { state.web = !!on; paintWebToggle(); },
+    web: function () { return state.webResult; },
     addFiles: addFiles,
     base64: function (kind) {
       var o = state.out[kind];

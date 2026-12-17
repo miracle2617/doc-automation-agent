@@ -803,12 +803,191 @@
     return book;
   }
 
-  function build(f, plan, ctx) {
-    if (f.jd) return { book: judgeBook(f, plan), mode: 'judge' };
-    if (f.pivot && f.pivot.groups.length) return { book: pivotBook(f, plan), mode: 'pivot' };
-    if (f.prof) return { book: dataBook(f, plan), mode: 'data' };
-    return { book: templateBook(f, plan), mode: 'template' };
+  /* ======================================================================
+     웹 자료 시트 — 검색으로 받은 항목과 수치를 출처와 함께 적는다
+     ====================================================================== */
+  function webSheet(f, plan) {
+    var w = f.web;
+    if (!w || !w.attempted) return null;
+    var items = (w.items || []).slice(0, 24);
+    var stats = (w.stats || []).slice(0, 8);
+    var figs = (w.figures || []).slice(0, 16);
+    var queries = (w.queries || []).map(function (q) { return q.q; }).join(' · ');
+
+    var itemRows = items.map(function (it, i) {
+      return [i + 1, s(it.provider) || '자료', s(it.title), s(it.snippet), s(it.date) || '—', s(it.url)];
+    });
+    var statRows = stats.map(function (x, i) {
+      return [i + 1, s(x.source) || 'World Bank', s(x.label), s(x.value), s(x.year) || '—', s(x.url)];
+    });
+    var figRows = figs.map(function (fv, i) {
+      return [i + 1, s(fv.provider) || s(fv.source) || '자료', s(fv.label), s(fv.value), s(fv.source), s(fv.url)];
+    });
+
+    var blocks = [
+      { t: 'title', text: plan.title + ' — 웹 자료' },
+      { t: 'sub', text: (queries ? '검색어: ' + queries + ' · ' : '') + '원문에서 받은 내용만 옮겼습니다.' },
+      { t: 'space', h: 1 }
+    ];
+    if (itemRows.length) {
+      blocks.push({ t: 'heading', text: '찾은 자료 ' + itemRows.length + '건' });
+      blocks.push({
+        t: 'table',
+        cols: [
+          { label: 'No', type: 'number', width: 5 },
+          { label: '구분', type: 'text', width: 14 },
+          { label: '제목', type: 'text', width: 34, wrap: true },
+          { label: '확인 내용', type: 'text', width: 56, wrap: true },
+          { label: '날짜', type: 'text', width: 11 },
+          { label: '주소', type: 'text', width: 44, wrap: true }
+        ],
+        rows: itemRows,
+        totals: false,
+        rowHeight: 42
+      });
+      blocks.push({ t: 'space', h: 1 });
+    }
+    if (statRows.length) {
+      blocks.push({ t: 'heading', text: '거시 지표' });
+      blocks.push({
+        t: 'table',
+        cols: [
+          { label: 'No', type: 'number', width: 5 },
+          { label: '출처', type: 'text', width: 14 },
+          { label: '지표', type: 'text', width: 32, wrap: true },
+          { label: '값', type: 'text', width: 16 },
+          { label: '기준연도', type: 'text', width: 10 },
+          { label: '주소', type: 'text', width: 44, wrap: true }
+        ],
+        rows: statRows,
+        totals: false
+      });
+      blocks.push({ t: 'space', h: 1 });
+    }
+    if (figRows.length) {
+      blocks.push({ t: 'heading', text: '확인한 수치' });
+      blocks.push({
+        t: 'table',
+        cols: [
+          { label: 'No', type: 'number', width: 5 },
+          { label: '경로', type: 'text', width: 14 },
+          { label: '확인 내용', type: 'text', width: 60, wrap: true },
+          { label: '수치', type: 'text', width: 14 },
+          { label: '원문', type: 'text', width: 26, wrap: true },
+          { label: '주소', type: 'text', width: 44, wrap: true }
+        ],
+        rows: figRows,
+        totals: false,
+        rowHeight: 32
+      });
+      blocks.push({ t: 'space', h: 1 });
+    }
+    if (itemRows.length || statRows.length || figRows.length) {
+      function countIf(pred) {
+        return items.filter(function (it) { return pred(s(it.provider)); }).length;
+      }
+      var totalRows = itemRows.length + statRows.length + figRows.length;
+      blocks.push({ t: 'space', h: 1 });
+      blocks.push({ t: 'heading', text: '집계 — 이 시트 기준' });
+      blocks.push({
+        t: 'table',
+        cols: [
+          { label: '구분', type: 'text', width: 30 },
+          { label: '건수', type: 'number', width: 10 }
+        ],
+        rows: [
+          ['자료 항목', { f: "COUNTA('웹 자료'!$A:$A)", v: totalRows }],
+          ['위키백과', { f: "COUNTIF('웹 자료'!$B:$B,\"위키백과\")", v: countIf(function (p) { return p === '위키백과'; }) }],
+          ['뉴스', { f: "COUNTIF('웹 자료'!$B:$B,\"뉴스*\")", v: countIf(function (p) { return p.indexOf('뉴스') === 0; }) }],
+          ['해외 문헌', {
+            f: "COUNTIF('웹 자료'!$B:$B,\"OpenAlex\")+COUNTIF('웹 자료'!$B:$B,\"Crossref\")",
+            v: countIf(function (p) { return p === 'OpenAlex' || p === 'Crossref'; })
+          }]
+        ],
+        totals: false
+      });
+    }
+    if (!itemRows.length && !statRows.length && !figRows.length) {
+      blocks.push({ t: 'note', text: '공개 API 조회 결과가 없었습니다: ' + (w.errors || []).join(' / ') });
+    }
+    blocks.push({ t: 'note', text: '원문 주소를 열어 값을 확인하세요. 검색한 자료에 없는 수치는 이 파일에 없습니다.' });
+    return { name: '웹 자료', blocks: blocks, showGrid: true };
   }
 
-  ATC.sheet = { build: build, judgeBook: judgeBook, pivotBook: pivotBook, dataBook: dataBook, templateBook: templateBook };
+  /* 자료도 조건도 없고 웹에서 찾은 것만 있을 때 — 찾은 수치로 요약 시트를 만든다 */
+  function webBook(f, plan) {
+    var w = f.web;
+    if (!w || !w.attempted) return null;
+    var stats = (w.stats || []).slice(0, 4);
+    var figs = (w.figures || []).slice(0, 12);
+    var items = (w.items || []).slice(0, 16);
+    if (!stats.length && !figs.length && !items.length) return null;
+    var book = { title: plan.title, sheets: [], charts: [], pivots: [] };
+
+    var kpis = stats.length
+      ? stats.map(function (x) { return { label: s(x.label), value: s(x.value) }; })
+      : figs.slice(0, 3).map(function (fv) { return { label: s(fv.source) || '자료', value: s(fv.value) }; });
+    var queryLine = (w.queries || []).map(function (q) { return q.q; }).join(' · ');
+
+    var blocks = [
+      { t: 'title', text: plan.title },
+      { t: 'sub', text: (queryLine ? '검색어: ' + queryLine + ' · ' : '') + '원문에서 받은 값만 적었습니다.' },
+      { t: 'space', h: 1 },
+      { t: 'kpi', items: kpis }
+    ];
+    if (figs.length) {
+      blocks.push({ t: 'space', h: 1 });
+      blocks.push({ t: 'heading', text: '확인한 수치' });
+      blocks.push({
+        t: 'table',
+        cols: [
+          { label: 'No', type: 'number', width: 5 },
+          { label: '출처', type: 'text', width: 16 },
+          { label: '확인 내용', type: 'text', width: 64, wrap: true },
+          { label: '수치', type: 'text', width: 16 }
+        ],
+        rows: figs.map(function (fv, i) { return [i + 1, s(fv.provider) || s(fv.source), s(fv.label), s(fv.value)]; }),
+        totals: false,
+        rowHeight: 34
+      });
+    }
+    if (items.length) {
+      blocks.push({ t: 'space', h: 1 });
+      blocks.push({ t: 'heading', text: '찾은 자료' });
+      blocks.push({
+        t: 'table',
+        cols: [
+          { label: 'No', type: 'number', width: 5 },
+          { label: '구분', type: 'text', width: 15 },
+          { label: '제목', type: 'text', width: 48, wrap: true },
+          { label: '날짜', type: 'text', width: 11 },
+          { label: '주소', type: 'text', width: 44, wrap: true }
+        ],
+        rows: items.map(function (it, i) { return [i + 1, s(it.provider), s(it.title), s(it.date) || '—', s(it.url)]; }),
+        totals: false,
+        rowHeight: 30
+      });
+    }
+    blocks.push({ t: 'space', h: 1 });
+    blocks.push({ t: 'note', text: '값은 검색한 원문에서 그대로 옮겼습니다. 원문 주소를 열어 확인하세요.' });
+    book.sheets.push({ name: '요약', blocks: blocks });
+    return { book: book, mode: 'web' };
+  }
+
+  function build(f, plan, ctx) {
+    var out;
+    if (f.jd) out = { book: judgeBook(f, plan), mode: 'judge' };
+    else if (f.pivot && f.pivot.groups.length) out = { book: pivotBook(f, plan), mode: 'pivot' };
+    else if (f.prof) out = { book: dataBook(f, plan), mode: 'data' };
+    else out = webBook(f, plan) || { book: templateBook(f, plan), mode: 'template' };
+    var ws = webSheet(f, plan);
+    if (ws) {
+      out.book.sheets.push(ws);
+      out.webSheet = ws.name;
+      if (!out.book.charts || !out.book.charts.length) out.book.charts = out.book.charts || [];
+    }
+    return out;
+  }
+
+  ATC.sheet = { build: build, judgeBook: judgeBook, pivotBook: pivotBook, dataBook: dataBook, templateBook: templateBook, webBook: webBook };
 })(window);

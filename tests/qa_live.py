@@ -20,6 +20,7 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     from playwright.sync_api import sync_playwright
     errors, missing = [], []
+    live_ok = False
     with sync_playwright() as p:
         b = p.chromium.launch()
         ctx = b.new_context(viewport={'width': 1440, 'height': 1000})
@@ -63,6 +64,36 @@ def main():
 
         print('1440 scroll:', page.evaluate('() => [document.documentElement.scrollWidth, window.innerWidth]'))
 
+        # ---------------------------------------------------- 라이브 웹검색
+        page.click('#reset')
+        page.evaluate('() => { DOCAPI.setWeb(true); DOCAPI.setPrompt("2026년 반도체 시장 동향과 주요 기업 비교 보고서 PPT와 워드로 만들어줘"); }')
+        page.wait_for_timeout(400)
+        page.click('#go')
+        try:
+            page.wait_for_function('() => !DOCAPI.state.busy && !!(DOCAPI.state.out.word && DOCAPI.state.out.ppt)',
+                                   timeout=90000)
+        except Exception as exc:
+            errors.append('websearch wait: ' + str(exc)[:120])
+        page.wait_for_timeout(600)
+        web = page.evaluate('() => { const w = DOCAPI.web() || {}; return {queries: (w.queries||[]).length, '
+                            'items: (w.items||[]).length, figures: (w.figures||[]).length, '
+                            'providers: (w.providers||[]).map(p => p.label + ":" + p.count), '
+                            'headings: DOCAPI.state.out.word ? DOCAPI.state.out.word.model.sections.map(s => s.heading) : []}; }')
+        print('라이브 웹검색:', web)
+        live_ok = web['queries'] >= 1 and web['items'] >= 2 and any('출처' in h for h in web['headings'])
+        page.screenshot(path=os.path.join(OUT, 'live-06-websearch.png'), full_page=True)
+        page.click('#resultTabs .rtab[data-tab="ppt"]')
+        page.wait_for_timeout(500)
+        page.screenshot(path=os.path.join(OUT, 'live-07-websearch-ppt.png'), full_page=True)
+        for key, ext in (('ppt', 'pptx'), ('word', 'docx')):
+            item = page.evaluate(f'() => DOCAPI.base64("{key}")')
+            if not item:
+                continue
+            path = os.path.join(OUT, 'live-web.' + ext)
+            with open(path, 'wb') as f:
+                f.write(base64.b64decode(item['b64']))
+            files.append(path)
+
         m = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2)
         mp = m.new_page()
         mp.on('pageerror', lambda e: errors.append('mobile: ' + str(e)))
@@ -81,11 +112,12 @@ def main():
     print('콘솔 오류:', len(errors))
     for e in errors[:8]:
         print('  ', e)
+    print('라이브 웹검색 충족:', live_ok)
     if files:
         qa = subprocess.run([sys.executable, os.path.join(ROOT, 'tests', 'qa_ooxml.py')] + files,
                             capture_output=True, text=True)
         print(qa.stdout.strip().splitlines()[-1])
-    return 0 if not errors and not missing else 1
+    return 0 if not errors and not missing and live_ok else 1
 
 
 if __name__ == '__main__':

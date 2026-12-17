@@ -55,6 +55,7 @@
     return {
       prof: prof, table: table, jd: jd, doc: doc, docSections: docSections,
       docNums: docNums, pivot: pivot, images: images,
+      web: (plan && plan.web) || null,
       files: (ctx && ctx.files) || [],
       sourceLabel: sourceLabel.join(', ') || '입력 자료 없음',
       hasData: !!(prof || doc),
@@ -226,6 +227,179 @@
     return (f.images || []).slice(0, 4).map(function (img, i) {
       return Object.assign({}, img, { caption: img.caption || img.name || ('자료 사진 ' + (i + 1)) });
     });
+  }
+
+  /* ------------------------------------------------------------- 웹 자료
+     검색으로 실제 받은 것만 문서에 넣는다. 항목마다 출처 이름과 주소를 붙인다. */
+  function shortUrl(u) {
+    return s(u).replace(/^https?:\/\//, '').replace(/\/$/, '');
+  }
+
+  function webHas(w) {
+    if (!w || !w.attempted) return false;
+    return !!((w.items || []).length + (w.figures || []).length + (w.stats || []).length);
+  }
+
+  function webSourceRows(w, cap) {
+    var rows = [], seen = {};
+    function add(provider, title, url) {
+      var key = s(url) || s(title);
+      if (!key || seen[key]) return;
+      seen[key] = 1;
+      rows.push({ provider: s(provider) || '자료', title: s(title) || s(url), url: s(url) });
+    }
+    (w.items || []).forEach(function (it) { add(it.provider, it.title, it.url); });
+    (w.stats || []).forEach(function (x) { add(x.source, x.label + (x.year ? ' ' + x.year : ''), x.url); });
+    (w.figures || []).forEach(function (fv) { add(fv.provider, fv.source, fv.url); });
+    return rows.slice(0, cap || 8);
+  }
+
+  function webProviderLine(w) {
+    var seen = {}, out = [];
+    (w.items || []).forEach(function (it) {
+      if (it.provider && !seen[it.provider]) { seen[it.provider] = 1; out.push(it.provider); }
+    });
+    if ((w.stats || []).length) out.push('World Bank');
+    out = uniq(out);
+    return out.slice(0, 3).join(' · ') + (out.length > 3 ? ' 등' : '');
+  }
+
+  function webSections(f, plan, opt) {
+    opt = opt || {};
+    var w = f.web;
+    var out = [];
+    if (!w || !w.attempted) return out;
+    var items = (w.items || []).slice();
+    var figs = (w.figures || []).slice();
+    var stats = (w.stats || []).slice();
+    var capItems = opt.capItems || 8;
+    var capFig = opt.capFig || 6;
+    var groups = { wiki: [], academic: [], news: [] };
+    items.forEach(function (it) {
+      var p = it.provider || '';
+      if (/위키|Wikidata/.test(p)) groups.wiki.push(it);
+      else if (/OpenAlex|Crossref|OpenAI/.test(p)) groups.academic.push(it);
+      else groups.news.push(it);
+    });
+
+    if (groups.wiki.length) {
+      var main = groups.wiki[0];
+      out.push({
+        heading: '배경 — ' + cut(main.title, 24),
+        takeaway: cut(main.title, 52),
+        lead: cut(main.snippet, 180),
+        bullets: groups.wiki.slice(1, 4).map(function (it) {
+          return cut((it.title ? it.title + ' — ' : '') + (it.snippet || it.title), 120);
+        })
+      });
+    }
+    if (groups.academic.length) {
+      out.push({
+        heading: opt.academicHeading || '최근 연구·리포트',
+        takeaway: groups.academic.length + '건' + (groups.academic[0].date ? ' · ' + groups.academic[0].date + '년' : ''),
+        lead: '공개 문헌에서 제목과 발행 연도를 그대로 옮겼습니다.',
+        table: {
+          cols: ['연도', '제목', '발행처'],
+          rows: groups.academic.slice(0, capItems).map(function (it) {
+            return [it.date || '—', cut(it.title, 72), cut(it.snippet || '—', 28)];
+          }),
+          weights: [1, 5.8, 2.4], aligns: ['r', 'l', 'l']
+        }
+      });
+    }
+    if (groups.news.length) {
+      out.push({
+        heading: '업계 동향',
+        takeaway: groups.news.length + '건',
+        lead: '공개 게시물의 제목과 날짜입니다. 원문은 출처 장에 있습니다.',
+        bullets: groups.news.slice(0, 4).map(function (it) {
+          return cut(it.title + (it.date ? ' (' + it.date + ')' : ''), 130);
+        })
+      });
+    }
+    if (figs.length) {
+      out.push({
+        heading: '자료에서 확인한 수치',
+        takeaway: figs.length + '개 항목 · 출처 표기',
+        lead: '검색한 원문의 문장에서 숫자와 단위를 그대로 옮겼습니다. 문장 전체는 원문에 있습니다.',
+        table: {
+          cols: ['출처', '확인 내용', '수치'],
+          rows: figs.slice(0, capFig).map(function (fv) {
+            return [cut(fv.provider || fv.source || '—', 12), cut(fv.label, 78), fv.value || '—'];
+          }),
+          weights: [1.4, 5.1, 1.3], aligns: ['l', 'l', 'r']
+        }
+      });
+    }
+    if (stats.length) {
+      out.push({
+        heading: '거시 지표',
+        takeaway: stats.length + '개 지표 · 최신 발표치',
+        lead: 'World Bank 세계개발지표(WDI)에서 받은 값입니다. 기준연도를 함께 적었습니다.',
+        table: {
+          cols: ['지표', '값', '기준연도'],
+          rows: stats.slice(0, 6).map(function (x) { return [cut(x.label, 38), x.value || '—', x.year || '—']; }),
+          weights: [4.2, 2, 1.2], aligns: ['l', 'r', 'r']
+        }
+      });
+    }
+    var srcRows = webSourceRows(w, opt.capSources || 8);
+    if (srcRows.length) {
+      out.push({
+        heading: '출처',
+        takeaway: srcRows.length + '곳 · 원문 주소',
+        lead: '문서에 인용한 자료의 원문 주소입니다.',
+        table: {
+          cols: ['구분', '제목', '주소'],
+          rows: srcRows.map(function (src) {
+            return [cut(src.provider, 12), cut(src.title, 42), cut(shortUrl(src.url), 38)];
+          }),
+          weights: [1.4, 3, 3.8], aligns: ['l', 'l', 'l']
+        }
+      });
+    }
+    if (!items.length && !figs.length && !stats.length) {
+      out.push({
+        heading: '웹 검색 결과',
+        takeaway: '자료를 받지 못했습니다',
+        lead: '검색어 ' + (w.queries || []).map(function (q) { return q.q; }).join(', ') +
+          '로 공개 API를 조회했지만 결과를 받지 못했습니다. 네트워크나 API 응답을 확인한 뒤 다시 만들어 주세요.',
+        bullets: (w.providers || []).filter(function (p) { return p.status === 'fail'; }).slice(0, 3).map(function (p) {
+          return p.label + ' — ' + cut(p.error, 56);
+        })
+      });
+    }
+    return out.slice(0, opt.max || 6);
+  }
+
+  function webKpis(f) {
+    var w = f.web;
+    if (!w) return [];
+    if ((w.stats || []).length) {
+      return w.stats.slice(0, 4).map(function (x) {
+        return { label: cut(x.label, 14), value: x.value, note: (x.year || '') + ' · World Bank' };
+      });
+    }
+    var figs = (w.figures || []).slice(0, 3).map(function (fv) {
+      return { label: cut(fv.source || fv.provider, 14), value: fv.value, note: cut(fv.label, 40) };
+    });
+    if (figs.length) return figs;
+    return [
+      { label: '검색 자료', value: String((w.items || []).length) + '건', note: webProviderLine(w) },
+      { label: '출처', value: String(webSourceRows(w, 99).length) + '곳', note: '원문 주소 확인' }
+    ];
+  }
+
+  function webSummary(f) {
+    var w = f.web;
+    var out = [];
+    (w.figures || []).slice(0, 2).forEach(function (fv) { out.push(cut(fv.label, 108)); });
+    (w.items || []).slice(0, 2).forEach(function (it) {
+      if (out.length >= 3) return;
+      var line = cut(it.title + (it.snippet ? ' — ' + it.snippet : ''), 108);
+      if (out.indexOf(line) < 0) out.push(line);
+    });
+    return uniq(out).slice(0, 3);
   }
 
   /* ------------------------------------------------------------- PPT 모델 */
@@ -402,8 +576,17 @@
         });
       }
       if (!lead) lead = plan.title + ' 자료의 소제목 ' + main.length + '개를 순서대로 정리했습니다.';
+    } else if (webHas(f.web)) {
+      /* 자료 파일은 없고 웹에서 찾은 내용이 있다 — 찾은 자료로 본문을 쓴다 */
+      var wsec = webSections(f, plan, { capItems: 8, capFig: 5, capSources: 8, max: 6 });
+      var firstItem = (f.web.items || [])[0];
+      lead = cut((firstItem && firstItem.snippet) || (f.web.figures[0] && f.web.figures[0].label) ||
+        (plan.title + ' 관련 공개 자료를 정리했습니다.'), 190);
+      kpis = webKpis(f);
+      summaryPoints = webSummary(f);
+      wsec.forEach(function (sec) { sections.push(sec); });
     } else {
-      /* 자료 없이 요청만 있는 경우 — 수치를 만들지 않고 틀과 입력 항목을 만든다 */
+      /* 자료도 검색 결과도 없는 경우 — 수치를 만들지 않고 틀과 입력 항목을 만든다 */
       var struct = defaultStructure(kind, plan);
       lead = plan.title + ' 문서를 ' + struct.length + '개 장으로 잡았습니다. 확정된 수치는 첨부 자료에서 채우고, 없는 값은 입력 항목으로 남겼습니다.';
       kpis = [
@@ -417,6 +600,26 @@
       });
     }
 
+    /* 자료로 만든 문서에도 웹에서 찾은 내용을 보강해 붙인다 */
+    if (f.hasData && webHas(f.web)) {
+      webSections(f, plan, {
+        capItems: 6, capFig: 5, capSources: 8, max: 4, academicHeading: '웹에서 찾은 리포트'
+      }).forEach(function (sec) {
+        if (sections.length < 10) sections.push(sec);
+      });
+      if (summaryPoints.length < 3) summaryPoints = uniq(summaryPoints.concat(webSummary(f))).slice(0, 3);
+    }
+    if (f.web && f.web.attempted && !webHas(f.web)) {
+      sections.push({
+        heading: '웹 검색 결과',
+        takeaway: '자료를 받지 못했습니다',
+        lead: '검색어 ' + (f.web.queries || []).map(function (q) { return q.q; }).join(', ') +
+          '로 조회했지만 결과를 받지 못했습니다. ' + (f.hasData ? '본문 수치는 첨부 자료에서만 계산했습니다. ' : '') +
+          '네트워크나 공개 API 응답을 확인한 뒤 다시 만들어 주세요.',
+        bullets: ['검색 결과가 없을 때는 수치를 만들지 않습니다.']
+      });
+    }
+
     var toc = sections.map(function (sec) { return { title: sec.heading, note: cut(sec.takeaway || sec.lead || '', 44) }; });
     var closing = closingOf(f, plan, kpis, sections);
 
@@ -427,11 +630,11 @@
       typeLabel: kindLabel(plan.docKind) + ' 발표자료',
       summaryTitle: plan.docKind === 'minutes' ? '회의 요지' : '핵심 요약',
       summaryKicker: 'SUMMARY',
-      summaryPointsLabel: f.hasData ? '자료에서 확인한 것' : '문서 구성',
+      summaryPointsLabel: f.hasData || webHas(f.web) ? '자료에서 확인한 것' : '문서 구성',
       summaryPoints: summaryPoints,
       kpis: kpis.slice(0, 4),
       toc: toc,
-      sections: sections.slice(0, 9),
+      sections: sections.slice(0, 11),
       closing: closing,
       images: imgList(f),
       photoNote: f.images.length ? '요청에 함께 올린 사진입니다.' : '',
@@ -440,7 +643,8 @@
       footer: cut(plan.title, 30) + ' · ' + f.dateLabel,
       meta: { author: f.author, department: f.department }
     };
-    report.sourceLabel = f.hasData ? cut(f.sourceLabel, 44) : '입력 자료 없음';
+    report.sourceLabel = f.hasData ? cut(f.sourceLabel, 44)
+      : (webHas(f.web) ? '웹 자료 ' + ((f.web.items || []).length) + '건 · 출처 ' + webSourceRows(f.web, 99).length + '곳' : '입력 자료 없음');
     return report;
   }
 
@@ -460,6 +664,10 @@
     }
     if (f.docSections.length) {
       return cut(f.docSections[0].heading + ' 외 ' + Math.max(0, f.docSections.length - 1) + '개 장 — ' + cut(f.sourceLabel, 30), 90);
+    }
+    if (webHas(f.web)) {
+      return '공개 자료 ' + ((f.web.items || []).length + (f.web.stats || []).length) + '건 · 출처 ' +
+        webSourceRows(f.web, 99).length + '곳 · ' + cut(webProviderLine(f.web), 40);
     }
     return '자료 없이 요청만으로 만든 초안 — 수치는 본문 입력 항목으로 남겼습니다';
   }
@@ -509,6 +717,13 @@
         kicker: 'SOURCE',
         title: cut(plan.title, 46),
         lead: '원본 ' + cut(f.sourceLabel, 40) + '의 내용만 정리했습니다. 원문에 없는 수치는 넣지 않았습니다.'
+      };
+    }
+    if (webHas(f.web)) {
+      return {
+        kicker: 'SOURCE',
+        title: cut('인용한 출처 ' + webSourceRows(f.web, 99).length + '곳을 원문에서 확인했습니다', 46),
+        lead: '문서의 수치와 문장은 ' + cut(webProviderLine(f.web), 40) + '에서 받은 자료에 근거합니다. 원문 주소는 출처 장에 적었습니다.'
       };
     }
     return {
@@ -682,6 +897,25 @@
         { task: '정리 내용 확인 후 원문과 대조', owner: f.author || '담당자', due: dueIn(3) },
         { task: '다음 단계 일정 확정', owner: '담당자', due: dueIn(7) }
       ];
+    } else if (webHas(f.web)) {
+      var wsec = webSections(f, plan, { capItems: 8, capFig: 8, capSources: 12, max: 6 });
+      var firstItem = (f.web.items || [])[0];
+      lead = cut((firstItem && firstItem.snippet) || (f.web.figures[0] && f.web.figures[0].label) ||
+        (plan.title + ' 관련 공개 자료를 정리했습니다.'), 220);
+      kpis = webKpis(f);
+      wsec.forEach(function (sec) {
+        sections.push({
+          heading: sec.heading,
+          lead: sec.lead,
+          bullets: sec.bullets && sec.bullets.length ? sec.bullets : (sec.lead ? [cut(sec.lead, 140)] : []),
+          table: sec.table || null
+        });
+      });
+      actions = [
+        { task: '인용한 출처 원문 대조', owner: f.author || '작성자', due: dueIn(2) },
+        { task: '빠진 항목 추가 조사', owner: '조사 담당', due: dueIn(5) },
+        { task: '팀장 검토 후 확정본 배포', owner: '팀장', due: dueIn(7) }
+      ];
     } else {
       var struct = defaultStructure(kind, plan);
       lead = plan.title + ' 문서를 ' + struct.length + '개 장으로 잡았습니다. 확정된 수치는 받은 자료에서만 채우고, 없는 값은 입력 항목으로 두었습니다.';
@@ -697,6 +931,23 @@
         { task: '관련 부서 협조 의견 회수', owner: '협조 부서', due: dueIn(7) },
         { task: '팀장 검토 후 확정본 배포', owner: '팀장', due: dueIn(10) }
       ];
+    }
+
+    if (f.hasData && webHas(f.web)) {
+      webSections(f, plan, {
+        capItems: 8, capFig: 6, capSources: 12, max: 4, academicHeading: '웹에서 찾은 리포트'
+      }).forEach(function (sec) {
+        sections.push({ heading: sec.heading, lead: sec.lead, bullets: sec.bullets || [], table: sec.table || null });
+      });
+    }
+    if (f.web && f.web.attempted && !webHas(f.web)) {
+      sections.push({
+        heading: '웹 검색 결과',
+        lead: '검색어 ' + (f.web.queries || []).map(function (q) { return q.q; }).join(', ') +
+          '로 조회했지만 결과를 받지 못했습니다. ' + (f.hasData ? '본문 수치는 첨부 자료에서만 계산했습니다. ' : '') +
+          '네트워크나 공개 API 응답을 확인한 뒤 다시 만들어 주세요.',
+        bullets: ['검색 결과가 없을 때는 수치를 만들지 않습니다.']
+      });
     }
 
     return {
@@ -719,9 +970,18 @@
         attendees: '',
         basis: f.hasData ? cut(f.sourceLabel, 40) : ''
       },
-      sources: f.hasData ? (f.files || []).filter(function (x) { return x.ok !== false; }).map(function (x) {
-        return x.name + ' (' + x.kind + (x.note ? ' · ' + x.note : '') + ')';
-      }) : ['입력 자료 없음 — 수치는 문서에 적힌 항목만 사용'],
+      sources: (function () {
+        var list = (f.files || []).filter(function (x) { return x.ok !== false; }).map(function (x) {
+          return x.name + ' (' + x.kind + (x.note ? ' · ' + x.note : '') + ')';
+        });
+        if (webHas(f.web)) {
+          webSourceRows(f.web, 12).forEach(function (src) {
+            list.push(src.provider + ' · ' + cut(src.title, 70) + (src.url ? ' — ' + src.url : ''));
+          });
+        }
+        if (!list.length) list.push('입력 자료 없음 — 수치는 문서에 적힌 항목만 사용');
+        return list;
+      })(),
       images: imgList(f),
       photoNote: f.images.length ? '요청과 함께 올린 사진입니다.' : '',
       showToc: true,

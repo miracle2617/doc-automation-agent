@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src https://api.openai.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
-<meta name="description" content="문서 자동화 — 한 줄 요청과 자료 파일로 PowerPoint·Word·Excel 문서를 만듭니다. 표·차트·수식까지 편집 가능한 네이티브 파일로 내려받습니다.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.openai.com https://ko.wikipedia.org https://en.wikipedia.org https://www.wikidata.org https://api.openalex.org https://api.crossref.org https://hn.algolia.com https://api.worldbank.org https://api.duckduckgo.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta name="description" content="문서 자동화 — 한 줄 요청과 자료 파일로 PowerPoint·Word·Excel 문서를 만듭니다. 웹에서 실제 자료를 찾아 출처와 함께 넣고, 표·차트·수식까지 편집 가능한 네이티브 파일로 내려받습니다.">
 <meta name="theme-color" content="#ffffff">
 <title>문서 자동화 · PPT·워드·엑셀</title>
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
@@ -53,6 +53,19 @@
           <button id="clearPrompt" class="text-btn" type="button">지우기</button>
         </div>
       </div>
+      <div class="web-row" id="webRow">
+        <label class="switch">
+          <input id="webSearch" type="checkbox" checked>
+          <span class="switch-track" aria-hidden="true"><i></i></span>
+          <span class="switch-copy">
+            <strong>웹에서 자료 찾기</strong>
+            <em id="webHint">시장·동향·기업·비교 같은 조사 요청이면 공개 자료를 직접 찾아 출처와 함께 넣습니다.</em>
+          </span>
+        </label>
+        <span class="web-badge" id="webBadge">공개 API</span>
+      </div>
+      <div class="web-progress" id="webProgress" hidden aria-live="polite"></div>
+
       <div class="examples" id="examples" aria-label="예시 요청">
         <button type="button" data-fill="업무 고과 평가에서 70점 이상은 합격, 70점 미만은 불합격으로 엑셀 파일 만들어줘">70점 기준 합격 판정 엑셀</button>
         <button type="button" data-fill="부서별 매출 피벗 테이블과 차트, 대시보드 만들어줘">피벗·대시보드</button>
@@ -186,7 +199,7 @@
   <label class="field"><span>작성자</span><input id="advAuthor" type="text" placeholder="예: 박영준"></label>
   <label class="field"><span>부서</span><input id="advDept" type="text" placeholder="예: 경영기획팀"></label>
   <label class="field"><span>OpenAI API 키 <em>선택</em></span><input id="advKey" type="password" placeholder="sk-..." autocomplete="off"></label>
-  <p class="adv-help">키를 넣으면 문장만 다듬습니다. 숫자·표·수식은 그대로 두고, 키가 없으면 이 단계를 건너뜁니다.</p>
+  <p class="adv-help">키를 넣으면 문장을 다듬고, 웹검색은 OpenAI web_search 로 넓혀서 합니다. 키가 없으면 위키백과·OpenAlex·World Bank 같은 공개 API 로 검색합니다. 숫자·표·수식은 그대로 둡니다.</p>
   <button type="button" id="saveAdv" class="ghost-btn wide">저장</button>
 </aside>
 
@@ -208,6 +221,7 @@
 <script src="js/design.js"></script>
 <script src="js/style.js"></script>
 <script src="js/ingest.js"></script>
+<script src="js/websearch.js"></script>
 <script src="js/prompt.js"></script>
 <script src="js/analyze.js"></script>
 <script src="js/compose.js"></script>
