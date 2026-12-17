@@ -119,6 +119,12 @@
 
   function detectTitle(text) {
     var t = s(text);
+    /* '업무 고과 평가에서 70점 이상…' → 기준 숫자 앞의 대상이 제목이다 */
+    var mr = t.match(/^(.{2,40}?)\s*에서?\s*\d+(?:\.\d+)?\s*(?:점|개|건|명|%)/);
+    if (mr) {
+      var c0 = stripParticle(cleanTitle(mr[1]));
+      if (c0.length >= 2) return c0;
+    }
     var quoted = t.match(/[「『"“']([^」』"”']{2,40})[」』"”']/);
     if (quoted) return cleanTitle(quoted[1]);
     var m = t.match(/([가-힣A-Za-z0-9()\s·\-]{2,40}?)\s*(보고서|기안서|제안서|회의록)\s*(?:를|을|로|랑|과|와)?/);
@@ -316,6 +322,8 @@
     }
     /* '올린 보고서' 처럼 가리키는 말만 남은 제목은 파일 이름으로 대신한다 */
     var weak = ['올린', '첨부', '이', '그', '저', '위', '아래', '해당', '파일', '내용'];
+    var ruleLike = /^\d/.test(plan.title) || /(이상|미만|초과|이하|합격|불합격)/.test(plan.title);
+    if (ruleLike && !/[가-힣]{2,}\s*[가-힣]/.test(plan.title.replace(/(이상|미만|초과|이하|합격|불합격)/g, ''))) plan.title = '';
     if (ctx && (ctx.tables || []).length && (!plan.title || plan.title.length < 4 || weak.indexOf(plan.title) >= 0)) {
       var src2 = s(ctx.tables[0].source || ctx.tables[0].name).replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
       if (src2) plan.title = src2;

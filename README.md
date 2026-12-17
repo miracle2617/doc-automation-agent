@@ -91,6 +91,7 @@ python3 tests/qa_ui.py           # 화면 1440 / 390 — 콘솔 오류 0 · 가�
 python3 tests/qa_edge.py         # 사진·스캔PDF·확장자 바꾼 파일·3,000행·주입(XSS)
 python3 tests/qa_fidelity.py     # 고른 디자인 팩의 색이 .pptx 실제 색과 같은지
 python3 tests/qa_python.py       # Python 엔진 시나리오
+python3 tests/qa_live.py         # 라이브(GitHub Pages) 점검 — 생성·404·콘솔 오류·XSD
 ```
 
 최근 결과 (2026-12-17)
@@ -102,6 +103,7 @@ python3 tests/qa_python.py       # Python 엔진 시나리오
 | Python 엔진 | 9개 파일 위반 **0** |
 | 예외·경계 | 사진 삽입·스캔 PDF 안내·확장자 오판별·3,000행 0.3초·주입 무해화 모두 통과 |
 | 팩 충실도 | 8팩 색상 불일치 **0** |
+| 라이브 (Pages) | 생성 3종 정상 · 404 **0** · 콘솔 오류 **0** · 생성 파일 XSD 위반 **0** |
 
 브라우저 테스트는 `playwright` 가 필요합니다. 이 환경에서 Chromium 이 `libnspr4` 를 찾지 못하면
 `LD_LIBRARY_PATH=/workspace/.libs/usr/lib/x86_64-linux-gnu` 를 붙여 실행하세요.
