@@ -54,4 +54,4 @@
   }
 
   ATC.style = { SYSTEM_PROMPT: SYSTEM_PROMPT, polish: polish };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

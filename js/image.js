@@ -130,4 +130,4 @@
     fromBlob: fromBlob,
     fit: fit
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -182,4 +182,4 @@
     lum: lum,
     meta: DATA
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

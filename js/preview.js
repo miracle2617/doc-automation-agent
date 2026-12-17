@@ -52,8 +52,265 @@
     return '<div class="slide' + (cls ? ' ' + cls : '') + '">' + slideHead(eyebrow, title) + inner + slideFoot(footer, page, total) + '</div>';
   }
 
+  /* ==================================================================
+     AI 스펙 미리보기 — report.slides(PPT), blocks(Word), gridPrep(Excel)
+     ================================================================== */
+  function itemOf(b) {
+    if (b === null || b === undefined) return { title: '', body: '' };
+    if (typeof b === 'string') return { title: '', body: b };
+    return { title: s(b.title || b.label || b.name), body: s(b.body || b.text || b.desc || b.description) };
+  }
+  function bold(text) {
+    return esc(text).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  }
+  var PALETTE = ['var(--s-accent)', 'var(--s-accent2)', '#64748b', '#94a3b8', '#0f766e', '#b45309'];
+  /** 간단한 SVG 차트 — 파일에는 네이티브 차트가 들어가고, 화면에는 같은 데이터로 그린다 */
+  function svgChart(ch) {
+    var cats = (ch && ch.cats) || [];
+    var series = ((ch && ch.series) || []).slice(0, 4);
+    if (!cats.length || !series.length) return '';
+    var type = String(ch.type || 'col');
+    var W = 600, H = 300, padL = 44, padB = 34, padT = 14, padR = 10;
+    var all = [];
+    series.forEach(function (se) { (se.values || []).forEach(function (v) { if (isFinite(v)) all.push(Number(v)); }); });
+    if (type === 'pie' || type === 'doughnut') {
+      var vals = (series[0].values || []).map(function (v) { return Math.max(0, Number(v) || 0); });
+      var sum = vals.reduce(function (a, b) { return a + b; }, 0) || 1;
+      var a0 = -Math.PI / 2, cx = 150, cy = 150, R = 120;
+      var parts = vals.map(function (v, i) {
+        var a1 = a0 + v / sum * Math.PI * 2;
+        var large = a1 - a0 > Math.PI ? 1 : 0;
+        var p = 'M' + cx + ',' + cy + ' L' + (cx + R * Math.cos(a0)).toFixed(1) + ',' + (cy + R * Math.sin(a0)).toFixed(1) +
+          ' A' + R + ',' + R + ' 0 ' + large + ' 1 ' + (cx + R * Math.cos(a1)).toFixed(1) + ',' + (cy + R * Math.sin(a1)).toFixed(1) + ' Z';
+        a0 = a1;
+        return '<path d="' + p + '" style="fill:' + PALETTE[i % PALETTE.length] + ';opacity:' + (1 - Math.floor(i / PALETTE.length) * 0.3) + '" stroke="#fff" stroke-width="2"/>';
+      }).join('');
+      var hole = type === 'doughnut' ? '<circle cx="150" cy="150" r="62" fill="var(--s-bg,#fff)"/>' : '';
+      var legend = cats.slice(0, 8).map(function (c, i) {
+        return '<g transform="translate(320,' + (40 + i * 28) + ')"><rect width="14" height="14" rx="3" style="fill:' + PALETTE[i % PALETTE.length] + '"/>' +
+          '<text x="22" y="12" font-size="15" fill="currentColor">' + esc(C.truncate(c, 14)) + ' · ' + esc(String(vals[i])) + ' (' + Math.round(vals[i] / sum * 100) + '%)</text></g>';
+      }).join('');
+      return '<svg class="s-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(ch.title || '차트') + '">' + parts + hole + legend + '</svg>';
+    }
+    var max = Math.max.apply(null, all.concat([0])), min = Math.min.apply(null, all.concat([0]));
+    if (max === min) max = min + 1;
+    var plotW = W - padL - padR, plotH = H - padT - padB;
+    function y(v) { return padT + plotH - (v - min) / (max - min) * plotH; }
+    var grid = '';
+    for (var g = 0; g <= 4; g++) {
+      var gv = min + (max - min) * g / 4, gy = y(gv);
+      grid += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + gy.toFixed(1) + '" y2="' + gy.toFixed(1) + '" stroke="var(--s-border,#e2e8f0)"/>' +
+        '<text x="' + (padL - 6) + '" y="' + (gy + 4).toFixed(1) + '" font-size="12" text-anchor="end" fill="var(--s-soft,#64748b)">' + esc(C.fmtNum(gv, Math.abs(max - min) < 10 ? 1 : 0)) + '</text>';
+    }
+    var step = plotW / cats.length;
+    var labels = cats.map(function (c, i) {
+      return '<text x="' + (padL + step * (i + 0.5)).toFixed(1) + '" y="' + (H - 12) + '" font-size="12" text-anchor="middle" fill="var(--s-soft,#64748b)">' + esc(C.truncate(c, cats.length > 8 ? 5 : 10)) + '</text>';
+    }).join('');
+    var marks = '';
+    if (type === 'line' || type === 'area') {
+      series.forEach(function (se, si) {
+        var pts = cats.map(function (_, i) { return (padL + step * (i + 0.5)).toFixed(1) + ',' + y(Number((se.values || [])[i]) || 0).toFixed(1); });
+        if (type === 'area') marks += '<polygon points="' + padL + step * 0.5 + ',' + y(Math.max(min, 0)) + ' ' + pts.join(' ') + ' ' + (padL + step * (cats.length - 0.5)) + ',' + y(Math.max(min, 0)) + '" style="fill:' + PALETTE[si] + ';opacity:.18"/>';
+        marks += '<polyline points="' + pts.join(' ') + '" fill="none" style="stroke:' + PALETTE[si] + '" stroke-width="3"/>' +
+          pts.map(function (p) { var xy = p.split(','); return '<circle cx="' + xy[0] + '" cy="' + xy[1] + '" r="3.5" style="fill:' + PALETTE[si] + '"/>'; }).join('');
+      });
+    } else {
+      var n = series.length, bw = step * 0.72 / n;
+      series.forEach(function (se, si) {
+        cats.forEach(function (_, i) {
+          var v = Number((se.values || [])[i]) || 0;
+          var x = padL + step * i + step * 0.14 + si * bw;
+          var y0 = y(Math.max(min, 0)), y1 = y(v);
+          marks += '<rect x="' + x.toFixed(1) + '" y="' + Math.min(y0, y1).toFixed(1) + '" width="' + Math.max(1, bw - 2).toFixed(1) + '" height="' + Math.abs(y0 - y1).toFixed(1) + '" rx="2" style="fill:' + PALETTE[si] + '"/>';
+        });
+      });
+    }
+    var legendL = series.length > 1 ? series.map(function (se, si) {
+      return '<g transform="translate(' + (padL + si * 130) + ',2)"><rect width="10" height="10" rx="2" style="fill:' + PALETTE[si] + '"/><text x="15" y="10" font-size="12" fill="var(--s-soft,#64748b)">' + esc(C.truncate(se.name, 12)) + '</text></g>';
+    }).join('') : '';
+    return '<svg class="s-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(ch.title || '차트') + '">' + grid + marks + labels + legendL + '</svg>';
+  }
+
+  function richSlide(sl, footer, page, total) {
+    var L = String(sl.layout || 'bullets').toLowerCase();
+    var eyebrow = (sl.kicker || L.toUpperCase()) + (sl.section ? ' · ' + sl.section : '');
+    var lead = sl.lead && L !== 'statement' && L !== 'summary' ? '<div class="s-lead r-lead">' + bold(sl.lead) + '</div>' : '';
+    var inner = '';
+    if (L === 'summary') {
+      var k = (sl.kpis || sl.stats || []).slice(0, 4);
+      inner = (sl.lead ? '<div class="s-lead r-lead r-strong">' + bold(sl.lead) + '</div>' : '') +
+        (k.length ? '<div class="s-kpis" style="grid-template-columns:repeat(' + k.length + ',1fr)">' + k.map(function (x) {
+          return '<div class="s-kpi"><em>' + esc(x.label) + '</em><strong>' + esc(x.value) + '</strong><span>' + esc(x.note || '') + '</span></div>';
+        }).join('') + '</div>' : '') +
+        '<div class="s-points">' + (sl.bullets || sl.points || []).slice(0, 5).map(function (b) {
+          var it = itemOf(b);
+          return '<div class="s-point"><i></i><span>' + (it.title ? '<b>' + esc(it.title) + '</b> — ' : '') + bold(it.body) + '</span></div>';
+        }).join('') + '</div>';
+    } else if (L === 'cards' || L === 'grid') {
+      var items = (sl.items || sl.cards || sl.bullets || []).slice(0, 6);
+      inner = lead + '<div class="r-cards" style="grid-template-columns:repeat(' + (items.length <= 4 ? items.length : 3) + ',1fr)">' + items.map(function (raw, i) {
+        var it = itemOf(raw);
+        var val = raw && typeof raw === 'object' ? (raw.value || raw.metric || '') : '';
+        return '<div class="r-card"><b class="r-no">' + String(i + 1).padStart(2, '0') + '</b>' + (val ? '<strong class="r-val">' + esc(val) + '</strong>' : '') +
+          (it.title ? '<h5>' + esc(it.title) + '</h5>' : '') + '<p>' + bold(it.body) + '</p></div>';
+      }).join('') + '</div>';
+    } else if (L === 'compare' || L === 'versus') {
+      var sides = sl.left ? [sl.left, sl.right || {}] : (sl.items || []).slice(0, 2);
+      inner = lead + '<div class="r-compare">' + sides.map(function (sd) {
+        return '<div class="r-side' + (sd.highlight || sd.recommended ? ' hl' : '') + '"><h5>' + esc(sd.title || sd.name || '') + '</h5><ul>' +
+          (sd.bullets || sd.points || []).slice(0, 6).map(function (b) { var it = itemOf(b); return '<li>' + (it.title ? '<b>' + esc(it.title) + '</b> — ' : '') + bold(it.body) + '</li>'; }).join('') + '</ul></div>';
+      }).join('') + '</div>' + (sl.verdict ? '<div class="r-verdict">' + bold(sl.verdict) + '</div>' : '');
+    } else if (L === 'process' || L === 'steps') {
+      var st = (sl.steps || sl.items || sl.bullets || []).slice(0, 6);
+      inner = lead + '<div class="r-steps" style="grid-template-columns:repeat(' + st.length + ',1fr)">' + st.map(function (b, i) {
+        var it = itemOf(b);
+        return '<div class="r-step"><span class="r-chev">STEP ' + (i + 1) + '</span>' + (it.title ? '<h5>' + esc(it.title) + '</h5>' : '') + '<p>' + bold(it.body) + '</p></div>';
+      }).join('') + '</div>';
+    } else if (L === 'timeline' || L === 'roadmap') {
+      var ms = (sl.milestones || sl.items || []).slice(0, 6);
+      inner = lead + '<div class="r-timeline" style="grid-template-columns:repeat(' + ms.length + ',1fr)">' + ms.map(function (b) {
+        var it = itemOf(b);
+        return '<div class="r-ms"><em>' + esc(b.when || b.date || b.period || '') + '</em><i></i>' + (it.title ? '<h5>' + esc(it.title) + '</h5>' : '') + '<p>' + bold(it.body) + '</p></div>';
+      }).join('') + '</div>';
+    } else if (L === 'stats' || L === 'numbers' || L === 'kpi') {
+      var ss = (sl.stats || sl.items || sl.kpis || []).slice(0, 4);
+      inner = lead + '<div class="r-stats" style="grid-template-columns:repeat(' + ss.length + ',1fr)">' + ss.map(function (x) {
+        return '<div class="r-stat"><strong>' + esc(x.value) + '</strong><h5>' + esc(x.label || '') + '</h5><p>' + bold(x.note || x.body || '') + '</p></div>';
+      }).join('') + '</div>';
+    } else if (L === 'statement' || L === 'quote') {
+      inner = '<div class="r-statement">' + bold(sl.statement || sl.quote || sl.lead || '') + '</div>' +
+        (sl.statement || sl.quote ? (sl.lead ? '<div class="s-lead r-lead">' + bold(sl.lead) + '</div>' : '') : '');
+    } else if (L === 'table') {
+      var tb = sl.table || {};
+      var cols = tb.cols || tb.columns || (tb.rows || [])[0] || [];
+      var body = tb.cols || tb.columns ? (tb.rows || []) : (tb.rows || []).slice(1);
+      var notes = (sl.bullets || []).slice(0, 4);
+      inner = lead + '<div class="r-split' + (notes.length ? '' : ' one') + '"><table class="s-tbl"><thead><tr>' + cols.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') +
+        '</tr></thead><tbody>' + body.slice(0, 12).map(function (r) {
+          return '<tr>' + r.map(function (cell, ci) {
+            var al = tb.aligns && /^r/.test(tb.aligns[ci] || '') ? 'right' : (typeof cell === 'number' ? 'right' : 'left');
+            return '<td style="text-align:' + al + '">' + esc(cell) + '</td>';
+          }).join('') + '</tr>';
+        }).join('') + '</tbody></table>' +
+        (notes.length ? '<div class="r-notes"><h5>' + esc(sl.notesTitle || '핵심 포인트') + '</h5>' + notes.map(function (b) { var it = itemOf(b); return '<p>' + (it.title ? '<b>' + esc(it.title) + '</b> — ' : '') + bold(it.body) + '</p>'; }).join('') + '</div>' : '') + '</div>';
+    } else if (L === 'chart') {
+      var cn = (sl.bullets || []).slice(0, 4);
+      inner = lead + '<div class="r-split' + (cn.length ? '' : ' one') + '"><div class="r-chart">' + (sl.chart && sl.chart.title ? '<h6>' + esc(sl.chart.title) + '</h6>' : '') + svgChart(sl.chart) + '</div>' +
+        (cn.length ? '<div class="r-notes"><h5>' + esc(sl.notesTitle || '읽는 법') + '</h5>' + cn.map(function (b) { var it = itemOf(b); return '<p>' + (it.title ? '<b>' + esc(it.title) + '</b> — ' : '') + bold(it.body) + '</p>'; }).join('') + '</div>' : '') + '</div>';
+    } else if (L === 'sources' || L === 'references') {
+      inner = '<ol class="r-sources">' + (sl.sources || []).slice(0, 14).map(function (src) {
+        if (typeof src === 'string') return '<li>' + esc(src) + '</li>';
+        return '<li><b>' + esc(src.title || src.url) + '</b><span>' + esc([src.publisher, src.date].filter(Boolean).join(' · ')) + '</span>' +
+          (src.url ? '<a href="' + esc(src.url) + '" target="_blank" rel="noopener">' + esc(C.truncate(src.url, 60)) + '</a>' : '') + '</li>';
+      }).join('') + '</ol>';
+    } else {
+      var bl = (sl.bullets || sl.items || []).slice(0, 6);
+      inner = lead + '<div class="s-bullets r-bullets">' + bl.map(function (b, i) {
+        var it = itemOf(b);
+        return '<div class="s-bullet"><b>' + (i + 1) + '</b>' + (it.title ? '<strong>' + esc(it.title) + '</strong>' : '') + '<span>' + bold(it.body) + '</span></div>';
+      }).join('') + '</div>';
+    }
+    var src = sl.source || (typeof sl.sources === 'string' ? sl.sources : '');
+    var foot = (sl.note || src) ? '<div class="r-source">' + esc([sl.note, src ? '출처: ' + src : ''].filter(Boolean).join('   ')) + '</div>' : '';
+    return '<div class="slide rich lay-' + esc(L) + '">' + slideHead(eyebrow, sl.title || '') + '<div class="r-body">' + inner + '</div>' + foot + slideFoot(footer, page, total) + '</div>';
+  }
+
+  function richDeckHtml(report, pack) {
+    var vars = packVars(pack);
+    var plan = ATC.pptx && ATC.pptx._internals && ATC.pptx._internals.planFromSlides ? ATC.pptx._internals.planFromSlides(report) : [];
+    var total = plan.length;
+    var out = ['<div class="deck" style="' + varsStyle(vars) + '">'];
+    plan.forEach(function (p, i) {
+      var page = i + 1;
+      if (p.type === 'cover') {
+        var meta = [];
+        if (report.meta && report.meta.author) meta.push('<span><em>작성</em>' + esc(report.meta.author) + '</span>');
+        if (report.date) meta.push('<span><em>기준일</em>' + esc(report.date) + '</span>');
+        if (report.sourceLabel) meta.push('<span><em>자료</em>' + esc(C.truncate(report.sourceLabel, 26)) + '</span>');
+        out.push('<div class="slide cover"><div class="s-eyebrow">' + esc(report.typeLabel || '발표자료') + '</div><div class="s-title">' + esc(report.title) + '</div>' +
+          '<div class="s-rule"></div><div class="s-lead">' + esc(C.truncate(report.subtitle || '', 130)) + '</div><div class="s-meta">' + meta.join('') + '</div></div>');
+      } else if (p.type === 'toc') {
+        out.push(slideBody('Contents', '목차', '<div class="s-toc">' + report.toc.slice(0, 10).map(function (t, j) {
+          return '<div class="s-toc-item"><b>' + String(j + 1).padStart(2, '0') + '</b><span>' + esc(C.truncate(t.title, 34)) + (t.note ? '<em>' + esc(C.truncate(t.note, 44)) + '</em>' : '') + '</span></div>';
+        }).join('') + '</div>', report.footer, page, total));
+      } else if (p.type === 'closing') {
+        var cl = report.closing || { kicker: 'Next', title: report.title, lead: '' };
+        out.push('<div class="slide closing"><div class="s-eyebrow">' + esc(cl.kicker || 'Next') + '</div><div class="s-title">' + esc(C.truncate(cl.title || '', 60)) + '</div>' +
+          '<div class="s-rule"></div><div class="s-lead">' + esc(C.truncate(cl.lead || '', 160)) + '</div>' +
+          '<div class="s-foot"><span>' + esc(C.truncate(report.footer || '', 46)) + '</span><span>' + page + ' / ' + total + '</span></div></div>');
+      } else if (p.type === 'photo') {
+        out.push(slideBody('Photo', '첨부 사진 ' + p.images.length + '장', '<div class="r-photos">' + p.images.slice(0, 3).map(function (im) {
+          return (im.dataUrl || im.url) ? '<img alt="' + esc(im.name || '') + '" src="' + esc(im.dataUrl || im.url) + '">' : '<span>' + esc(im.name || '사진') + '</span>';
+        }).join('') + '</div>', report.footer, page, total));
+      } else {
+        out.push(richSlide(p.slide, report.footer, page, total));
+      }
+    });
+    out.push('</div>');
+    return { html: out.join(''), count: total };
+  }
+
+  /** Word 블록 미리보기 */
+  function blockHtml(b) {
+    if (b === null || b === undefined) return '';
+    if (typeof b === 'string') return '<p>' + bold(b) + '</p>';
+    var t = String(b.type || (b.items ? 'bullets' : b.rows ? 'table' : 'p')).toLowerCase();
+    if (t === 'p' || t === 'paragraph' || t === 'text') return '<p>' + bold(b.text || '') + '</p>';
+    if (t === 'h' || t === 'h3' || t === 'subheading' || t === 'heading') return '<h3>' + esc(b.text || '') + '</h3>';
+    if (t === 'bullets' || t === 'list' || t === 'ul' || t === 'numbered' || t === 'ol' || t === 'steps') {
+      var tag = /^(numbered|ol|steps)$/.test(t) ? 'ol' : 'ul';
+      return '<' + tag + '>' + (b.items || []).map(function (x) { var it = itemOf(x); return '<li>' + (it.title ? '<b>' + esc(it.title) + '</b> — ' : '') + bold(it.body) + '</li>'; }).join('') + '</' + tag + '>';
+    }
+    if (t === 'table') {
+      var cols = b.cols || b.columns || (b.rows || [])[0] || [];
+      var body = b.cols || b.columns ? (b.rows || []) : (b.rows || []).slice(1);
+      return '<table class="doc-tbl"><thead><tr>' + cols.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+        body.map(function (r) {
+          return '<tr>' + r.map(function (cell, ci) {
+            var al = b.aligns && /^r/.test(b.aligns[ci] || '') ? 'right' : (b.aligns && /^c/.test(b.aligns[ci] || '') ? 'center' : 'left');
+            return '<td style="text-align:' + al + '">' + esc(cell) + '</td>';
+          }).join('') + '</tr>';
+        }).join('') + '</tbody></table>' +
+        '<div class="doc-cap">' + esc(b.caption || b.title || '') + (b.source ? ' · 출처: ' + esc(b.source) : '') + '</div>';
+    }
+    if (t === 'callout' || t === 'box' || t === 'tip' || t === 'warning') {
+      return '<div class="doc-box tone-' + esc(b.tone || (t === 'warning' ? 'warn' : 'info')) + '">' + (b.title ? '<b>' + esc(b.title) + '</b>' : '') + '<p>' + bold(b.text || '') + '</p>' +
+        ((b.items || []).length ? '<ul>' + b.items.map(function (x) { var it = itemOf(x); return '<li>' + bold((it.title ? it.title + ' — ' : '') + it.body) + '</li>'; }).join('') + '</ul>' : '') + '</div>';
+    }
+    if (t === 'quote') return '<blockquote class="doc-quote">“' + bold(b.text || '') + '”' + (b.by || b.source ? '<cite>— ' + esc(b.by || b.source) + '</cite>' : '') + '</blockquote>';
+    if (t === 'kv' || t === 'facts') {
+      return '<table class="doc-tbl doc-kv"><tbody>' + (b.rows || b.items || []).map(function (r) {
+        var kv = Array.isArray(r) ? r : [r.label || r.key || '', r.value || ''];
+        return '<tr><th>' + esc(kv[0]) + '</th><td>' + esc(kv[1]) + '</td></tr>';
+      }).join('') + '</tbody></table>';
+    }
+    if (t === 'chart') {
+      return '<div class="doc-svg">' + svgChart({ type: b.chartType || 'col', cats: b.cats, series: b.series, title: b.title }) + '</div><div class="doc-cap">' + esc(b.title || '') + (b.source ? ' · 출처: ' + esc(b.source) : '') + '</div>';
+    }
+    return '<p>' + bold(b.text || '') + '</p>';
+  }
+
+  function gridExcelHtml(book, index) {
+    var prep = book.gridPrep;
+    var out = ['<div class="sheet-wrap"><div class="sheet-tabs">'];
+    prep.sheets.forEach(function (sh, i) {
+      out.push('<button type="button" class="sheet-tab" data-sheet="' + i + '" aria-selected="' + (i === index) + '">' + esc(sh.name) + '</button>');
+    });
+    out.push('</div><div class="sheet-body">' + ATC.xlsxGrid.previewHtml(prep, index) + '</div>');
+    var src = prep.sheets[index].src || {};
+    var notes = [];
+    if ((src.charts || []).length) notes.push('차트 ' + src.charts.length + '개');
+    if ((src.conditionalFormats || []).length) notes.push('조건부 서식 ' + src.conditionalFormats.length + '곳');
+    if ((src.dataValidations || []).length) notes.push('데이터 유효성 ' + src.dataValidations.length + '곳');
+    if ((src.tables || []).length) notes.push('엑셀 표 ' + src.tables.length + '개');
+    notes.push('수식 셀에 마우스를 올리면 수식이 보입니다');
+    out.push('<div class="sheet-note">' + esc(notes.join(' · ')) + '</div></div>');
+    return out.join('');
+  }
+
   /* --------------------------------------------------------------- PPT */
   function deckHtml(report, pack) {
+    if (report.slides && report.slides.length) return richDeckHtml(report, pack);
     var vars = packVars(pack);
     var total = 2 + (report.toc && report.toc.length ? 1 : 0) + report.sections.length + 1;
     var n = 0;
@@ -153,14 +410,14 @@
     var KIND_LABEL = { report: '업무 보고서', draft: '업무 기안서', proposal: '제안서', minutes: '회의록' };
     var out = [];
     out.push('<div class="doc-page">');
-    out.push('<div class="doc-banner"><em>' + esc(KIND_LABEL[report.kind] || report.typeLabel || '업무 보고서') + '</em>' +
+    out.push('<div class="doc-banner"><em>' + esc(report.typeLabel || KIND_LABEL[report.kind] || '업무 보고서') + '</em>' +
       '<h1>' + esc(report.title) + '</h1>' +
       '<p>' + esc(C.truncate(report.subtitle || '', 90)) + '</p></div>');
 
     var m = report.meta || {};
     var rows = [
       ['문서번호', 'RPT-' + C.fmtDate(new Date()).replace(/-/g, '') + '-01', '작성일', report.date || ''],
-      ['작성부서', m.department || '—', '작성자', report.author || '—']
+      ['작성부서', m.department || '—', '작성자', m.author || report.author || '—']
     ];
     if (report.kind === 'minutes') rows = [
       ['회의명', report.title, '작성일', report.date || ''],
@@ -177,7 +434,7 @@
           return '<tr><td>' + (i + 1) + '</td><td>' + esc(C.truncate(sec.heading, 40)) + '</td><td>' + esc(C.truncate(sec.takeaway || sec.lead || '', 56)) + '</td></tr>';
         }).join('') + '</tbody></table></div>');
     }
-    if (report.lead) out.push('<div class="doc-callout">' + esc(C.truncate(report.lead, 320)) + '</div>');
+    if (report.lead) out.push('<div class="doc-callout">' + bold(C.truncate(report.lead, 900)) + '</div>');
     if (report.kpis && report.kpis.length) {
       out.push('<div class="doc-kpis" style="grid-template-columns:repeat(' + Math.max(1, Math.min(4, report.kpis.length)) + ',1fr)">' + report.kpis.slice(0, 4).map(function (k) {
         return '<div class="doc-kpi"><em>' + esc(k.label) + '</em><strong>' + esc(k.value) + '</strong><span>' + esc(k.note || '') + '</span></div>';
@@ -188,10 +445,13 @@
     (report.sections || []).forEach(function (sec) {
       var thisNo = secNo++;
       out.push('<div class="doc-sec"><h2><b>' + String(thisNo).padStart(2, '0') + '</b>' + esc(sec.heading) + '</h2>');
-      if (sec.lead) out.push('<p class="lead">' + esc(C.truncate(sec.lead, 420)) + '</p>');
+      if (sec.lead) out.push('<p class="lead">' + bold(C.truncate(sec.lead, 1200)) + '</p>');
+      (sec.paragraphs || []).forEach(function (pg) { out.push(blockHtml(pg)); });
       if (sec.bullets && sec.bullets.length) {
-        out.push('<ul>' + sec.bullets.slice(0, 6).map(function (b) { return '<li>' + esc(C.truncate(b, 220)) + '</li>'; }).join('') + '</ul>');
+        out.push('<ul>' + sec.bullets.slice(0, 12).map(function (b) { var it = itemOf(b); return '<li>' + (it.title ? '<b>' + esc(it.title) + '</b> — ' : '') + bold(C.truncate(it.body, 400)) + '</li>'; }).join('') + '</ul>');
       }
+      (sec.blocks || []).forEach(function (bl) { out.push(blockHtml(bl)); });
+      if (sec.chart && sec.chart.cats && sec.chart.cats.length) out.push(blockHtml(Object.assign({}, sec.chart, { type: 'chart', chartType: sec.chart.type })));
       if (sec.table && sec.table.rows && sec.table.rows.length) {
         out.push('<table class="doc-tbl"><thead><tr>' + sec.table.cols.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>' +
           sec.table.rows.map(function (r) {
@@ -224,7 +484,14 @@
         }).join('') + '</tbody></table></div>');
     }
 
-    out.push('<div class="doc-sign"><div><b>담당</b>（서명）</div><div><b>팀장</b>（서명）</div><div><b>임원</b>（서명）</div></div>');
+    if (report.approval !== false) out.push('<div class="doc-sign"><div><b>담당</b>（서명）</div><div><b>팀장</b>（서명）</div><div><b>임원</b>（서명）</div></div>');
+    if (report.sources && report.sources.length) {
+      out.push('<div class="doc-sources"><h4>출처</h4><ol>' + report.sources.map(function (src) {
+        if (typeof src === 'string') return '<li>' + esc(src) + '</li>';
+        return '<li>' + esc(src.title || src.url) + (src.publisher || src.date ? ' — ' + esc([src.publisher, src.date].filter(Boolean).join(', ')) : '') +
+          (src.url ? ' <a href="' + esc(src.url) + '" target="_blank" rel="noopener">' + esc(C.truncate(src.url, 70)) + '</a>' : '') + '</li>';
+      }).join('') + '</ol></div>');
+    }
     out.push('</div>');
     return out.join('');
   }
@@ -311,6 +578,7 @@
   }
 
   function excelHtml(book, index) {
+    if (book.gridPrep) return gridExcelHtml(book, index);
     var out = ['<div class="sheet-wrap"><div class="sheet-tabs">'];
     book.sheets.forEach(function (sh, i) {
       out.push('<button type="button" class="sheet-tab" data-sheet="' + i + '" aria-selected="' + (i === index) + '">' + esc(sh.name) + '</button>');
@@ -330,6 +598,32 @@
   /* --------------------------------------------------------------- facts */
   function factsHtml(kind, model, plan) {
     var cards = [];
+    if (kind === 'ppt' && model.slides) {
+      var lay = {};
+      model.slides.forEach(function (x) { lay[x.layout || 'bullets'] = (lay[x.layout || 'bullets'] || 0) + 1; });
+      cards.push({ title: '구성', items: ['표지 · ' + (model.toc && model.toc.length ? '목차 · ' : '') + '본문 ' + model.slides.length + '장 · 마무리',
+        '레이아웃: ' + Object.keys(lay).map(function (k) { return k + ' ' + lay[k]; }).join(', '),
+        '표·차트는 PowerPoint 네이티브 개체 — 데이터 편집 가능'] });
+      return wrapCards(cards);
+    }
+    if (kind === 'word' && model.sections && model.sections.some(function (x) { return x.blocks; })) {
+      var nb = { table: 0, chart: 0, callout: 0 };
+      model.sections.forEach(function (x) { (x.blocks || []).forEach(function (b) { if (b && nb[b.type] !== undefined) nb[b.type]++; }); });
+      cards.push({ title: '구성', items: ['본문 ' + model.sections.length + '개 장 · 표 ' + nb.table + ' · 차트 ' + nb.chart + ' · 강조 상자 ' + nb.callout,
+        '출처 ' + (model.sources || []).length + '건 (클릭 가능한 링크)', '제목 스타일 적용 — Word 탐색 창·목차 자동 생성에 쓰입니다'] });
+      return wrapCards(cards);
+    }
+    if (kind === 'excel' && model.gridPrep) {
+      var prep = model.gridPrep;
+      var fn = prep.functions || {};
+      cards.push({ title: '시트', items: prep.sheets.map(function (sh) {
+        var src = sh.src || {};
+        return sh.name + ((src.charts || []).length ? ' · 차트 ' + src.charts.length : '') + ((src.conditionalFormats || []).length ? ' · 조건부서식' : '');
+      }) });
+      cards.push({ title: '들어간 수식 ' + prep.formulaCount + '개', items: Object.keys(fn).sort().map(function (f) { return '<code>=' + esc(f) + '()</code> ' + fn[f] + '곳'; })
+        .concat([prep.issues.filter(function (x) { return x.level === 'error'; }).length ? '⚠ 계산 오류 ' + prep.issues.filter(function (x) { return x.level === 'error'; }).length + '곳 — 체크리스트 참고' : '모든 수식을 자체 엔진으로 계산해 오류가 없음을 확인했습니다.']) });
+      return wrapCards(cards);
+    }
     if (kind === 'ppt') {
       cards.push({
         title: '구성',
@@ -380,6 +674,9 @@
         items: Object.keys(funcs).sort().map(function (fn) { return '<code>=' + fn + '()</code> ' + funcs[fn] + '곳'; }).concat(['값을 고치면 판정·집계·차트가 다시 계산됩니다.'])
       });
     }
+    return wrapCards(cards);
+  }
+  function wrapCards(cards) {
     return '<div class="facts">' + cards.map(function (c) {
       return '<div class="fact-card"><h4>' + esc(c.title) + '</h4><ul>' + c.items.map(function (it) {
         return '<li>' + (String(it).indexOf('<code>') >= 0 ? it : esc(it)) + '</li>';
@@ -388,4 +685,4 @@
   }
 
   ATC.preview = { deck: deckHtml, word: wordHtml, excel: excelHtml, facts: factsHtml, packVars: packVars };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

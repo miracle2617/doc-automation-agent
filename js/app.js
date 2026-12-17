@@ -23,8 +23,86 @@
     sheetIndex: 0,
     web: true,
     webResult: null,
-    adv: { author: '', dept: '', key: '' }
+    adv: { author: '', dept: '', key: '', provider: 'claude', claudeKey: '', claudeModel: 'claude-opus-5-5', effort: 'high', openaiModel: '' },
+    run: null,          /* AI 실행 상태 (단계·체크리스트·출처) */
+    aiResult: null,
+    testProvider: null  /* 점검용 가짜 제공자 */
   };
+
+  /* ---------------------------------------------------------------- AI 엔진 설정 */
+  function aiCfg() {
+    var a = state.adv;
+    return {
+      provider: a.provider === 'openai' ? 'openai' : 'claude',
+      claudeKey: a.claudeKey || '', claudeModel: a.claudeModel || 'claude-opus-5-5',
+      effort: a.effort || 'high',
+      openaiKey: a.key || '', openaiModel: a.openaiModel || '',
+      customProvider: state.testProvider || undefined
+    };
+  }
+  function aiOn() { return !!(ATC.ai && (state.testProvider || ATC.ai.available(aiCfg()))); }
+  function modelLabel() {
+    var c = aiCfg();
+    if (state.testProvider) return '테스트 엔진';
+    if (c.provider === 'openai') return 'OpenAI ' + (c.openaiModel || 'gpt-5');
+    var m = (ATC.ai.CLAUDE_MODELS || []).filter(function (x) { return x.id === c.claudeModel; })[0];
+    return m ? m.label.replace(/\s*\(.*\)$/, '') : c.claudeModel;
+  }
+  function paintEngine() {
+    var on = aiOn();
+    var chip = $('#aiChip');
+    if (chip) {
+      chip.classList.toggle('on', on);
+      $('span', chip).textContent = on ? modelLabel() : 'AI 엔진 꺼짐';
+      chip.title = on ? 'AI 엔진 사용 중 — 눌러서 설정' : 'API 키를 넣으면 AI 엔진(리서치·체크리스트·검증)이 켜집니다';
+    }
+    var row = $('#engineRow');
+    if (row) {
+      row.className = 'engine-row' + (on ? ' on' : '');
+      row.innerHTML = on
+        ? '<b>AI 엔진</b><span>' + C.escHtml(modelLabel()) + ' · 지시사항 체크리스트 → ' + (state.web ? '웹 조사·원문 확인 → ' : '') + '작성 → 자동 검증·보완</span>'
+        : '<b>기본 엔진</b><span>규칙 기반으로 바로 만듭니다. 심층 조사와 지시사항 검증은 <button type="button" class="inline-link" id="engineSetup">AI 키 넣기</button></span>';
+      var su = $('#engineSetup');
+      if (su) su.addEventListener('click', openAdv);
+    }
+    var note = $('#ctaNote');
+    if (note) {
+      note.textContent = on
+        ? '요청과 첨부 자료 내용은 선택한 AI 제공자 API 로만 전송됩니다. 파일 생성은 이 브라우저 안에서 합니다.'
+        : '서버로 보내지 않습니다. 파일은 이 브라우저 안에서만 읽습니다.';
+    }
+    var badge = $('#webBadge');
+    if (badge) badge.textContent = on ? 'AI 웹 검색' : '공개 API';
+  }
+  function openAdv() {
+    var adv = $('#advPanel');
+    adv.hidden = false;
+    $('#advBtn').setAttribute('aria-expanded', 'true');
+    fillAdv();
+    var first = state.adv.provider === 'openai' ? $('#advKey') : $('#advClaudeKey');
+    if (first) first.focus();
+  }
+  function fillAdv() {
+    $('#advAuthor').value = state.adv.author || '';
+    $('#advDept').value = state.adv.dept || '';
+    $('#advKey').value = state.adv.key || '';
+    $('#advClaudeKey').value = state.adv.claudeKey || '';
+    $('#advOpenaiModel').value = state.adv.openaiModel || '';
+    $('#advEffort').value = state.adv.effort || 'high';
+    var sel = $('#advClaudeModel');
+    if (sel && !sel.options.length) {
+      (ATC.ai ? ATC.ai.CLAUDE_MODELS : []).forEach(function (m) {
+        var o = document.createElement('option'); o.value = m.id; o.textContent = m.label; sel.appendChild(o);
+      });
+    }
+    if (sel) sel.value = state.adv.claudeModel || 'claude-opus-5-5';
+    paintProvider(state.adv.provider || 'claude');
+  }
+  function paintProvider(pv) {
+    $$('#advProvider [data-provider]').forEach(function (b) { b.setAttribute('aria-checked', String(b.getAttribute('data-provider') === pv)); });
+    $$('#advPanel .prov').forEach(function (d) { d.hidden = d.getAttribute('data-prov') !== pv; });
+    $('#advPanel').setAttribute('data-provider', pv);
+  }
 
   /* ---------------------------------------------------------------- 저장 */
   function loadPrefs() {
@@ -403,8 +481,15 @@
       toast('문서 종류를 하나 이상 골라 주세요.');
       return;
     }
+    if (aiOn()) {
+      var aiOk = await generateAI(text);
+      if (aiOk) return;
+    }
     setBusy(true, state.web ? '자료 찾는 중' : '만드는 중');
     state.out = { ppt: null, word: null, excel: null };
+    state.aiResult = null;
+    if (!state.run || state.run.status !== 'fail') state.run = null;
+    paintRun();
 
     await new Promise(function (r) { setTimeout(r, 30); });
     try {
@@ -507,6 +592,201 @@
     }
   }
 
+  /* ---------------------------------------------------------------- AI 생성 */
+  var PHASES = [
+    { key: 'plan', label: '요구사항 정리' },
+    { key: 'research', label: '웹 조사·원문 확인' },
+    { key: 'author', label: '문서 작성' },
+    { key: 'verify', label: '수식 계산·요구사항 대조' },
+    { key: 'repair', label: '보완' }
+  ];
+  var runAbort = null;
+
+  async function generateAI(text) {
+    var targets = ['ppt', 'word', 'excel'].filter(function (k) { return state.targets[k]; });
+    var plan0 = ATC.prompt.parse(text, state.ctx);
+    state.run = { status: 'run', phases: {}, checklist: [], tools: [], research: null, issues: [], startedAt: Date.now(), error: '' };
+    PHASES.forEach(function (p) { state.run.phases[p.key] = { status: 'wait', message: '' }; });
+    state.aiResult = null;
+    paintRun();
+    setBusy(true, 'AI 작업 중');
+    runAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var result;
+    try {
+      result = await ATC.ai.run({
+        prompt: text || '첨부한 자료로 문서를 만들어 주세요.', targets: targets, ctx: state.ctx, web: state.web,
+        author: state.adv.author || '', department: state.adv.dept || '',
+        dateLabel: C.fmtKoreanDate ? C.fmtKoreanDate(new Date()) : C.fmtDate(new Date()),
+        signal: runAbort ? runAbort.signal : undefined
+      }, aiCfg(), onRunEvent);
+    } catch (err) {
+      console.error(err);
+      var aborted = runAbort && runAbort.signal.aborted;
+      state.run.status = 'fail';
+      state.run.finishedAt = Date.now();
+      state.run.error = aborted ? '작업을 취소했습니다.' : friendlyError(err) + ' 이번 문서는 기본 엔진(규칙 기반)으로 대신 만들었습니다.';
+      Object.keys(state.run.phases).forEach(function (k) {   /* 돌던 단계는 멈춤으로 표시 */
+        var ph = state.run.phases[k];
+        if (ph && ph.status === 'run') { ph.status = 'fail'; ph.message = aborted ? '취소됨' : '중단됨'; }
+      });
+      paintRun();
+      setBusy(false);
+      if (aborted) { toast('작업을 취소했습니다.'); return true; }
+      toast('AI 엔진 오류: ' + state.run.error + ' — 기본 엔진으로 만듭니다.');
+      return false;
+    } finally {
+      runAbort = null;
+    }
+
+    try {
+      setBusy(true, '파일 만드는 중');
+      var base = fileBase(result.plan.title || plan0.title || '업무 문서');
+      var stamp = C.fmtDate(new Date()).replace(/-/g, '');
+      var out = { ppt: null, word: null, excel: null };
+      if (result.reports.ppt) {
+        var pack = currentPack();
+        out.ppt = { model: result.reports.ppt, pack: pack, bytes: ATC.pptx.build(result.reports.ppt, pack), name: base + '_' + stamp + '.pptx', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
+      }
+      if (result.reports.word) {
+        out.word = { model: result.reports.word, bytes: ATC.docx.build(result.reports.word), name: base + '_' + stamp + '.docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+      }
+      if (result.excelPrep) {
+        var model = { gridPrep: result.excelPrep, sheets: result.excelPrep.sheets.map(function (x) { return { name: x.name }; }) };
+        out.excel = { model: model, mode: 'ai', bytes: ATC.xlsx.build({ title: result.plan.title, gridPrep: result.excelPrep }), name: base + '_' + stamp + '.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+      }
+      state.out = out;
+      state.plan = Object.assign({}, plan0, { title: result.plan.title || plan0.title });
+      state.facts = null;
+      state.webResult = null;
+      state.aiResult = result;
+      state.run.status = 'done';
+      state.run.finishedAt = Date.now();
+      /* 모두 충족·오류 없음이면 요약 한 줄로 접어 미리보기가 바로 보이게 한다 */
+      state.run.collapsed = state.run.checklist.every(function (c) { return c.status === 'met'; }) &&
+        !(state.run.issues || []).some(function (x) { return x.level === 'error'; });
+      state.sheetIndex = 0;
+      state.tab = out.ppt ? 'ppt' : out.word ? 'word' : 'excel';
+      paintRun();
+      paintResult();
+      var met = result.checklist.filter(function (c) { return c.status === 'met'; }).length;
+      toast('문서를 만들었습니다 · 요구사항 ' + met + '/' + result.checklist.length + ' 충족' + (result.research && result.research.sources.length ? ' · 출처 ' + result.research.sources.length + '곳' : ''));
+    } catch (err2) {
+      console.error(err2);
+      state.run.status = 'fail';
+      state.run.error = '파일을 만들지 못했습니다: ' + (err2.message || err2);
+      paintRun();
+      toast(state.run.error);
+    } finally {
+      setBusy(false);
+    }
+    return true;
+  }
+
+  function friendlyError(err) {
+    var m = String((err && err.message) || err || '');
+    var st = err && (err.status || (err.error && err.error.status));
+    if (st === 401 || /401|authentication|invalid x-api-key|Incorrect API key/i.test(m)) return 'API 키가 올바르지 않습니다. 설정에서 키를 확인해 주세요.';
+    if (st === 403 || /403|permission/i.test(m)) return '이 키로는 해당 모델이나 기능을 쓸 수 없습니다(권한).';
+    if (st === 429 || /429|rate limit/i.test(m)) return '요청이 많아 잠시 막혔습니다. 1분 뒤 다시 시도해 주세요.';
+    if (st === 529 || /overloaded/i.test(m)) return 'AI 서버가 붐빕니다. 잠시 뒤 다시 시도해 주세요.';
+    if (/credit|billing|balance/i.test(m)) return '크레딧(잔액)이 부족합니다. 제공자 콘솔에서 결제 정보를 확인해 주세요.';
+    if (/Failed to fetch|NetworkError|network/i.test(m)) return '네트워크 오류로 AI 서버에 닿지 못했습니다.';
+    return m.slice(0, 200);
+  }
+
+  function onRunEvent(ev) {
+    var run = state.run;
+    if (!run || !ev) return;
+    var ph = run.phases[ev.phase];
+    if (ph) {
+      if (ev.status === 'tool') {
+        run.tools.push({ tool: ev.tool, query: ev.query });
+      } else {
+        ph.status = ev.status === 'doc' ? 'run' : ev.status;
+        ph.message = ev.message || ph.message;
+      }
+    }
+    if (ev.checklist) run.checklist = ev.checklist.map(function (c) { return Object.assign({}, c); });
+    if (ev.research) run.research = ev.research;
+    if (ev.issues) run.issues = ev.issues;
+    if (ev.phase === 'author' && ev.status === 'doc') setBusy(true, ev.message);
+    else if (ev.message && ev.status === 'run') setBusy(true, PHASES.filter(function (p) { return p.key === ev.phase; }).map(function (p) { return p.label; })[0] || 'AI 작업 중');
+    paintRun();
+  }
+
+  var STATUS_LABEL = { met: '충족', partial: '일부', missing: '누락', claimed: '작성 보고', unknown: '확인 필요', pending: '대기' };
+  function paintRun() {
+    var box = $('#aiRun');
+    if (!box) return;
+    var run = state.run;
+    if (!run) { box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    var e = C.escHtml;
+    var html = [];
+    var secs = run.finishedAt ? Math.round((run.finishedAt - run.startedAt) / 1000) : Math.round((Date.now() - run.startedAt) / 1000);
+    var head = run.status === 'run' ? 'AI가 작업하는 중' : run.status === 'done' ? '작업 완료' : '작업 중단';
+    html.push('<div class="run-head"><div><strong>' + e(head) + '</strong><span>' + e(modelLabel()) + (run.status !== 'run' ? ' · ' + secs + '초' : '') +
+      (state.aiResult && state.aiResult.usage ? ' · 토큰 ' + C.fmtNum(state.aiResult.usage.input + state.aiResult.usage.output, 0) : '') + '</span></div>' +
+      (run.status === 'run' ? '<button type="button" class="text-btn" id="cancelRun">취소</button>' : '<button type="button" class="text-btn" id="toggleRun">' + (run.collapsed ? '자세히' : '접기') + '</button>') + '</div>');
+    if (run.error) html.push('<div class="run-error">' + e(run.error) + '</div>');
+    if (!run.collapsed || run.status === 'run') {
+      html.push('<ol class="run-steps">' + PHASES.map(function (p) {
+        var st = run.phases[p.key] || { status: 'wait' };
+        return '<li class="st-' + e(st.status) + '"><i aria-hidden="true"></i><b>' + e(p.label) + '</b><span>' + e(st.message || '') + '</span></li>';
+      }).join('') + '</ol>');
+      if (run.tools.length) {
+        html.push('<div class="run-tools"><em>검색·열람 ' + run.tools.length + '회</em>' + run.tools.slice(-8).map(function (t) {
+          return '<span title="' + e(t.query) + '">' + (t.tool === 'web_fetch' ? '📄 ' : '🔎 ') + e(C.truncate(t.query, 38)) + '</span>';
+        }).join('') + '</div>');
+      }
+    }
+    var showList = run.checklist;
+    if (run.checklist.length && run.collapsed && run.status !== 'run') {
+      showList = run.checklist.filter(function (c) { return c.status !== 'met'; });
+      var nMet = run.checklist.length - showList.length;
+      var nSrc = run.research && run.research.sources ? run.research.sources.length : 0;
+      html.push('<div class="run-mini"><span class="ck-badge">' + (showList.length ? '확인 필요' : '모두 충족') + '</span>지시사항 ' + nMet + ' / ' + run.checklist.length + ' 충족' +
+        (nSrc ? ' · 확인한 출처 ' + nSrc + '곳' : '') + (run.tools.length ? ' · 검색·열람 ' + run.tools.length + '회' : '') + '</div>');
+    }
+    if (showList.length) {
+      var met = run.checklist.filter(function (c) { return c.status === 'met'; }).length;
+      html.push('<div class="run-check"><h4>지시사항 체크리스트 <span>' + met + ' / ' + run.checklist.length + '</span></h4><ul>' + showList.map(function (c) {
+        return '<li class="ck-' + e(c.status) + '"><span class="ck-badge">' + e(STATUS_LABEL[c.status] || c.status) + '</span>' +
+          '<span class="ck-text"><b>' + e(c.id) + '</b> ' + e(c.text) + (c.implicit ? ' <em>(암묵적)</em>' : '') +
+          (c.note && c.status !== 'pending' ? '<small>' + e(C.truncate(c.note, 140)) + '</small>' : '') +
+          (c.fix && c.status !== 'met' && run.status !== 'run' ? '<small class="ck-fix">남은 일: ' + e(C.truncate(c.fix, 140)) + '</small>' : '') + '</span>' +
+          '<span class="ck-docs">' + (c.docs || []).map(function (d) { return '<i>' + ({ ppt: 'P', word: 'W', excel: 'X' })[d] + '</i>'; }).join('') + '</span></li>';
+      }).join('') + '</ul></div>');
+    }
+    var rs = run.research;
+    if (run.collapsed && run.status !== 'run') rs = null;
+    if (rs && (rs.sources || []).length) {
+      html.push('<details class="run-src"' + (run.status === 'done' ? '' : ' open') + '><summary>확인한 출처 ' + rs.sources.length + '곳' + (rs.dropped ? ' · 확인 안 된 사실 ' + rs.dropped + '개 제외' : '') + '</summary><ol>' +
+        rs.sources.map(function (s2) {
+          return '<li><a href="' + e(s2.url) + '" target="_blank" rel="noopener">' + e(C.truncate(s2.title || s2.url, 80)) + '</a>' +
+            '<span>' + e([s2.publisher, s2.date].filter(Boolean).join(' · ')) + (s2.fetched ? ' · 원문 확인' : '') + '</span></li>';
+        }).join('') + '</ol>' + ((rs.gaps || []).length ? '<p class="run-gaps">확인하지 못한 것: ' + e(rs.gaps.join(' / ')) + '</p>' : '') + '</details>');
+    } else if (rs && rs.error) {
+      html.push('<div class="run-error soft">웹 조사 실패: ' + e(rs.error) + ' — 조사 없이 작성했습니다.</div>');
+    }
+    var errs = (run.issues || []).filter(function (x) { return x.level === 'error'; });
+    if (run.status !== 'run' && errs.length) {
+      html.push('<div class="run-issues"><b>남은 자동 점검 오류 ' + errs.length + '건</b><ul>' + errs.slice(0, 6).map(function (x) {
+        return '<li>[' + e(({ ppt: 'PPT', word: 'Word', excel: 'Excel' })[x.doc] || x.doc) + '] ' + e(x.where ? x.where + ' — ' : '') + e(C.truncate(x.message, 120)) + '</li>';
+      }).join('') + '</ul></div>');
+    }
+    box.innerHTML = html.join('');
+    var cancel = $('#cancelRun');
+    if (cancel) cancel.addEventListener('click', function () { if (runAbort) runAbort.abort(); });
+    var tg = $('#toggleRun');
+    if (tg) tg.addEventListener('click', function () { run.collapsed = !run.collapsed; paintRun(); });
+    if (run.status === 'run') {
+      $('#empty').hidden = true;
+      clearTimeout(paintRun.t);
+      paintRun.t = setTimeout(function () { if (state.run === run && run.status === 'run') paintRun(); }, 1000);
+    }
+  }
+
   function paintResult() {
     var has = state.out.ppt || state.out.word || state.out.excel;
     $('#empty').hidden = !!has;
@@ -527,7 +807,12 @@
 
     var plan = state.plan || {};
     var metaBits = ['<b>' + C.escHtml(plan.title || '') + '</b>'];
-    if (state.facts && state.facts.hasData) metaBits.push('자료: ' + C.escHtml(C.truncate(state.facts.sourceLabel, 44)));
+    if (state.aiResult) {
+      var ar = state.aiResult;
+      metaBits.push('AI 엔진 · ' + C.escHtml(modelLabel()));
+      if (ar.research && ar.research.sources.length) metaBits.push('확인한 출처 ' + ar.research.sources.length + '곳');
+      metaBits.push('요구사항 ' + ar.checklist.filter(function (c) { return c.status === 'met'; }).length + '/' + ar.checklist.length + ' 충족');
+    } else if (state.facts && state.facts.hasData) metaBits.push('자료: ' + C.escHtml(C.truncate(state.facts.sourceLabel, 44)));
     else if (state.webResult && state.webResult.attempted && ATC.websearch.sourceCount(state.webResult)) {
       metaBits.push('웹 자료 ' + (state.webResult.items || []).length + '건 · 출처 ' + ATC.websearch.sourceCount(state.webResult) + '곳');
     } else metaBits.push('요청만으로 구성 · 수치는 입력 항목');
@@ -545,11 +830,13 @@
       host.appendChild(makeFacts('ppt', state.out.ppt.model));
     } else if (state.tab === 'word' && state.out.word) {
       host.innerHTML = ATC.preview.word(state.out.word.model);
-      $('#previewFoot').innerHTML = '<div>A4 · 문서 종류: ' + C.escHtml(ATC.compose.kindLabel(state.out.word.model.kind)) + ' · 머리글·바닥글 페이지 번호</div>';
+      $('#previewFoot').innerHTML = '<div>A4 · 문서 종류: ' + C.escHtml(state.out.word.model.typeLabel || ATC.compose.kindLabel(state.out.word.model.kind)) + ' · 머리글·바닥글 페이지 번호</div>';
       host.appendChild(makeFacts('word', state.out.word.model));
     } else if (state.tab === 'excel' && state.out.excel) {
       host.innerHTML = ATC.preview.excel(state.out.excel.model, state.sheetIndex);
-      $('#previewFoot').innerHTML = '<div>' + state.out.excel.model.sheets.length + '시트 · ' + (state.out.excel.mode === 'judge' ? '판정 수식' : state.out.excel.mode === 'pivot' ? '피벗·대시보드' : state.out.excel.mode === 'data' ? '자료 집계' : state.out.excel.mode === 'web' ? '웹 자료' : '입력 양식') + (state.out.excel.mode === 'web' ? ' · 출처 시트 포함' : ' · 수정하면 다시 계산됩니다') + '</div>';
+      $('#previewFoot').innerHTML = state.out.excel.mode === 'ai'
+        ? '<div>' + state.out.excel.model.sheets.length + '시트 · 수식 ' + state.out.excel.model.gridPrep.formulaCount + '개 · Excel 에서 열면 전체 다시 계산</div>'
+        : '<div>' + state.out.excel.model.sheets.length + '시트 · ' + (state.out.excel.mode === 'judge' ? '판정 수식' : state.out.excel.mode === 'pivot' ? '피벗·대시보드' : state.out.excel.mode === 'data' ? '자료 집계' : state.out.excel.mode === 'web' ? '웹 자료' : '입력 양식') + (state.out.excel.mode === 'web' ? ' · 출처 시트 포함' : ' · 수정하면 다시 계산됩니다') + '</div>';
       host.appendChild(makeFacts('excel', state.out.excel.model));
       $$('.sheet-tab', host).forEach(function (b) {
         b.addEventListener('click', function () {
@@ -627,6 +914,9 @@
     state.ctx = null;
     state.out = { ppt: null, word: null, excel: null };
     state.webResult = null;
+    state.run = null;
+    state.aiResult = null;
+    paintRun();
     paintWebProgress(null);
     state.manual = false;
     state.targets = { ppt: true, word: true, excel: true };
@@ -678,6 +968,7 @@
         state.web = !!webBox.checked;
         savePrefs();
         paintWebToggle();
+        paintEngine();
       });
     }
 
@@ -718,30 +1009,41 @@
       if (state.out.ppt) toast('디자인을 바꿨습니다. 문서 만들기를 다시 누르면 적용됩니다.');
     });
 
-    /* 고급 설정 */
+    /* 설정 */
     var adv = $('#advPanel');
     $('#advBtn').addEventListener('click', function () {
-      adv.hidden = !adv.hidden;
-      $('#advBtn').setAttribute('aria-expanded', String(!adv.hidden));
-      if (!adv.hidden) {
-        $('#advAuthor').value = state.adv.author || '';
-        $('#advDept').value = state.adv.dept || '';
-        $('#advKey').value = state.adv.key || '';
-        $('#advAuthor').focus();
-      }
+      if (adv.hidden) openAdv();
+      else { adv.hidden = true; $('#advBtn').setAttribute('aria-expanded', 'false'); }
     });
+    $('#aiChip').addEventListener('click', openAdv);
     $('#closeAdv').addEventListener('click', function () {
       adv.hidden = true;
       $('#advBtn').setAttribute('aria-expanded', 'false');
+    });
+    $$('#advProvider [data-provider]').forEach(function (b) {
+      b.addEventListener('click', function () { paintProvider(b.getAttribute('data-provider')); });
     });
     $('#saveAdv').addEventListener('click', function () {
       state.adv.author = $('#advAuthor').value.trim();
       state.adv.dept = $('#advDept').value.trim();
       state.adv.key = $('#advKey').value.trim();
+      state.adv.claudeKey = $('#advClaudeKey').value.trim();
+      state.adv.claudeModel = $('#advClaudeModel').value || 'claude-opus-5-5';
+      state.adv.openaiModel = $('#advOpenaiModel').value.trim();
+      state.adv.effort = $('#advEffort').value || 'high';
+      state.adv.provider = adv.getAttribute('data-provider') || 'claude';
       savePrefs();
       adv.hidden = true;
       $('#advBtn').setAttribute('aria-expanded', 'false');
-      toast('저장했습니다.');
+      paintEngine();
+      toast(aiOn() ? '저장했습니다 · AI 엔진: ' + modelLabel() : '저장했습니다 · 키가 없어 기본 엔진으로 만듭니다.');
+    });
+    $('#clearKeys').addEventListener('click', function () {
+      state.adv.key = ''; state.adv.claudeKey = '';
+      $('#advKey').value = ''; $('#advClaudeKey').value = '';
+      savePrefs();
+      paintEngine();
+      toast('이 브라우저에 저장된 API 키를 지웠습니다.');
     });
 
     document.addEventListener('keydown', function (e) {
@@ -761,6 +1063,7 @@
     paintPack();
     bind();
     paintWebToggle();
+    paintEngine();
     renderFiles();
     readPrompt();
     paintResult();
@@ -782,7 +1085,11 @@
       return { name: o.name, b64: ATC.zip.base64(o.bytes), size: o.bytes.length };
     },
     plan: function () { return ATC.prompt.parse(state.prompt, state.ctx); },
-    facts: function () { return state.facts || null; }
+    facts: function () { return state.facts || null; },
+    /* AI 경로 점검용 — 가짜 제공자를 꽂으면 키 없이 전체 흐름을 돌려 볼 수 있다 */
+    setTestProvider: function (p) { state.testProvider = p || null; paintEngine(); },
+    aiResult: function () { return state.aiResult; },
+    run: function () { return state.run; }
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

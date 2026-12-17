@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.openai.com https://ko.wikipedia.org https://en.wikipedia.org https://www.wikidata.org https://api.openalex.org https://api.crossref.org https://hn.algolia.com https://api.worldbank.org https://api.duckduckgo.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.anthropic.com https://api.openai.com https://ko.wikipedia.org https://en.wikipedia.org https://www.wikidata.org https://api.openalex.org https://api.crossref.org https://hn.algolia.com https://api.worldbank.org https://api.duckduckgo.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <meta name="description" content="문서 자동화 — 한 줄 요청과 자료 파일로 PowerPoint·Word·Excel 문서를 만듭니다. 웹에서 실제 자료를 찾아 출처와 함께 넣고, 표·차트·수식까지 편집 가능한 네이티브 파일로 내려받습니다.">
 <meta name="theme-color" content="#ffffff">
 <title>문서 자동화 · PPT·워드·엑셀</title>
@@ -28,7 +28,8 @@
     </span>
   </div>
   <div class="top-actions">
-    <button id="advBtn" class="link-btn" type="button" aria-expanded="false" aria-controls="advPanel">고급 설정</button>
+    <button id="aiChip" class="ai-chip" type="button" aria-controls="advPanel"><i aria-hidden="true"></i><span>AI 엔진 꺼짐</span></button>
+    <button id="advBtn" class="link-btn" type="button" aria-expanded="false" aria-controls="advPanel">설정</button>
     <a class="link-btn" href="https://github.com/miracle2617/doc-automation-agent" target="_blank" rel="noopener">GitHub</a>
   </div>
 </header>
@@ -65,6 +66,7 @@
         <span class="web-badge" id="webBadge">공개 API</span>
       </div>
       <div class="web-progress" id="webProgress" hidden aria-live="polite"></div>
+      <div class="engine-row" id="engineRow" aria-live="polite"></div>
 
       <div class="examples" id="examples" aria-label="예시 요청">
         <button type="button" data-fill="업무 고과 평가에서 70점 이상은 합격, 70점 미만은 불합격으로 엑셀 파일 만들어줘">70점 기준 합격 판정 엑셀</button>
@@ -151,6 +153,8 @@
       </div>
     </div>
 
+    <div class="ai-run" id="aiRun" hidden aria-live="polite"></div>
+
     <div class="empty" id="empty">
       <div class="empty-art" aria-hidden="true">
         <span class="sheet s1"></span><span class="sheet s2"></span><span class="sheet s3"></span>
@@ -190,17 +194,48 @@
 </div>
 
 <!-- 고급 설정 -->
-<aside class="adv" id="advPanel" hidden aria-label="고급 설정">
+<aside class="adv" id="advPanel" hidden aria-label="설정">
   <div class="adv-head">
-    <h2>고급 설정</h2>
+    <h2>설정</h2>
     <button type="button" class="icon-btn" id="closeAdv" aria-label="닫기">✕</button>
   </div>
-  <p class="adv-note">비워 두어도 문서는 그대로 만들어집니다. 여기 값은 이 브라우저에만 저장됩니다.</p>
-  <label class="field"><span>작성자</span><input id="advAuthor" type="text" placeholder="예: 박영준"></label>
-  <label class="field"><span>부서</span><input id="advDept" type="text" placeholder="예: 경영기획팀"></label>
-  <label class="field"><span>OpenAI API 키 <em>선택</em></span><input id="advKey" type="password" placeholder="sk-..." autocomplete="off"></label>
-  <p class="adv-help">키를 넣으면 문장을 다듬고, 웹검색은 OpenAI web_search 로 넓혀서 합니다. 키가 없으면 위키백과·OpenAlex·World Bank 같은 공개 API 로 검색합니다. 숫자·표·수식은 그대로 둡니다.</p>
-  <button type="button" id="saveAdv" class="ghost-btn wide">저장</button>
+
+  <div class="adv-sec">
+    <h3>AI 엔진 <span class="adv-tag">권장</span></h3>
+    <p class="adv-note">키를 넣으면 AI가 요청을 <b>요구사항 체크리스트</b>로 나누고, 웹에서 자료를 찾아 원문을 확인한 뒤, 문서를 쓰고 <b>스스로 검증·보완</b>합니다. 키가 없으면 기본 엔진(규칙 기반)으로 만듭니다.</p>
+    <div class="seg" role="radiogroup" aria-label="AI 제공자" id="advProvider">
+      <button type="button" role="radio" data-provider="claude" aria-checked="true">Claude</button>
+      <button type="button" role="radio" data-provider="openai" aria-checked="false">OpenAI</button>
+    </div>
+    <div class="prov" data-prov="claude">
+      <label class="field"><span>Claude API 키</span><input id="advClaudeKey" type="password" placeholder="sk-ant-..." autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span>모델</span><select id="advClaudeModel"></select></label>
+      <p class="adv-help">키는 Claude Console(platform.claude.com) → API Keys 에서 만듭니다. 사용량만큼 요금이 나갑니다.</p>
+    </div>
+    <div class="prov" data-prov="openai" hidden>
+      <label class="field"><span>OpenAI API 키</span><input id="advKey" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span>모델</span><input id="advOpenaiModel" type="text" placeholder="gpt-5" spellcheck="false"></label>
+      <p class="adv-help">OpenAI Responses API 와 web_search 도구를 씁니다.</p>
+    </div>
+    <label class="field"><span>검토 깊이</span>
+      <select id="advEffort">
+        <option value="medium">보통 — 빠르게</option>
+        <option value="high" selected>꼼꼼하게 (권장)</option>
+        <option value="xhigh">아주 꼼꼼하게 — 느리고 비쌈</option>
+      </select>
+    </label>
+    <p class="adv-help">키는 이 브라우저(localStorage)에만 저장되고, 요청은 브라우저에서 선택한 제공자 API 로 바로 갑니다. 공용 PC 에서는 쓰고 나서 지워 주세요.</p>
+  </div>
+
+  <div class="adv-sec">
+    <h3>문서 정보</h3>
+    <label class="field"><span>작성자</span><input id="advAuthor" type="text" placeholder="예: 박영준"></label>
+    <label class="field"><span>부서</span><input id="advDept" type="text" placeholder="예: 경영기획팀"></label>
+  </div>
+  <div class="adv-actions">
+    <button type="button" id="saveAdv" class="primary-btn small">저장</button>
+    <button type="button" id="clearKeys" class="text-btn">키 지우기</button>
+  </div>
 </aside>
 
 <div id="toast" role="status" aria-live="polite"></div>
@@ -209,6 +244,8 @@
 <script src="js/zip.js"></script>
 <script src="js/xlsx-adv.js"></script>
 <script src="js/xlsx-pivot.js"></script>
+<script src="js/formula.js"></script>
+<script src="js/xlsx-grid.js"></script>
 <script src="js/xlsx.js"></script>
 <script src="js/docx.js"></script>
 <script src="js/chartkit.js"></script>
@@ -227,6 +264,7 @@
 <script src="js/compose.js"></script>
 <script src="js/sheet.js"></script>
 <script src="js/preview.js"></script>
+<script src="js/ai-engine.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

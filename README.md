@@ -20,7 +20,37 @@
 
 `문서 만들기`를 누르면 오른쪽에 슬라이드·페이지·시트가 그대로 미리 보이고, `내려받기`로 .pptx / .docx / .xlsx 를 받습니다.
 
-## 만들 수 있는 것
+## AI 엔진 (권장) — Claude · OpenAI
+
+오른쪽 위 **설정**에서 API 키를 넣으면 AI 엔진이 켜집니다. 키가 없으면 기존 규칙 엔진이 그대로 동작합니다.
+
+| 단계 | 하는 일 |
+|---|---|
+| ① 요구사항 정리 | 요청을 빠짐없이 R1·R2… 체크리스트로 나눕니다(문장에 숨은 조건·장 수·형식까지). |
+| ② 웹 조사·원문 확인 | Claude 웹 검색 + 웹 페이지 열람(`web_search` / `web_fetch`)으로 최신 자료를 찾고, **실제로 열어 본 URL 만** 출처로 인정합니다. 확인 안 된 출처에 기댄 사실은 버립니다. |
+| ③ 작성 | PPT·워드·엑셀을 문서마다 따로(동시에) 씁니다. 첨부 자료의 표는 숫자 그대로 씁니다. |
+| ④ 자동 검증 | 프로그램 점검(구조·차트 길이·장 수·엑셀 수식을 직접 계산해 `#NAME?`·`#REF!`·`#DIV/0!` 확인) + Claude 가 체크리스트를 문서와 하나씩 대조합니다. |
+| ⑤ 보완 | 누락·일부 충족·수식 오류가 있으면 고쳐 쓰고 다시 대조합니다. 결과 화면에 항목별 충족/일부/누락이 남습니다. |
+
+- **모델**: Claude Opus 5.5(기본) · Sonnet 5.5 · Haiku 5.5, 또는 OpenAI(Responses API + `web_search`, 모델명 직접 입력).
+- **검토 깊이**: 보통 / 꼼꼼하게(기본) / 아주 꼼꼼하게 — Claude 의 `effort` 값(medium / high / xhigh)입니다. 깊을수록 느리고 토큰을 더 씁니다.
+- Claude 는 공식 SDK(`@anthropic-ai/sdk`, `js/vendor/anthropic-sdk.js`)로 호출하며, adaptive thinking 과 스트리밍을 씁니다.
+- **서버 측 대체 모델(fallbacks)을 켜 두었습니다.** 안전 분류기가 요청을 거절하면 Anthropic 서버가 다른 모델로 자동 재시도합니다
+  (`server-side-fallback-2026-07-01`, `fallbacks: "default"`). 이때 그 요청만 다른 모델이 답할 수 있습니다.
+- **키 발급**: Claude — Claude Console(platform.claude.com) → *API Keys* / OpenAI — platform.openai.com 의 *API keys*. 사용량만큼 각 제공자에 요금이 나갑니다.
+- **개인정보**: 키는 이 브라우저(localStorage)에만 저장됩니다. 요청과 첨부 자료 내용은 고른 AI 제공자 API 로만 직접 전송되며,
+  이 사이트에는 서버가 없습니다. 설정의 `키 지우기`로 언제든 지웁니다.
+
+### AI 엔진이 만드는 문서
+- **엑셀**: 셀 단위로 설계한 워크북. 동적 배열(`FILTER` · `UNIQUE` · `SORTBY` · `XLOOKUP` · `LET` · `LAMBDA` · `TEXTJOIN` …)과
+  재무·통계·날짜 함수까지 **251개 함수**를 앱 안의 수식 엔진(`js/formula.js`)이 직접 계산해 결과값을 함께 저장합니다.
+  엑셀은 열 때 전부 다시 계산하고(`fullCalcOnLoad`), 엑셀이 아닌 뷰어에서도 계산된 값이 보입니다.
+  이름 정의 · 조건부 서식 · 데이터 유효성 · 틀 고정 · 네이티브 차트 · 인쇄 맞춤을 지원합니다.
+- **PPT**: 요약(KPI) · 숫자 강조 · 카드 · 비교 · 단계 · 일정 · 표 · 차트 · 핵심 메시지 · 참고 자료 등 11가지 레이아웃.
+  글자 수에 맞춰 크기를 줄이고 넘치면 말줄임합니다. "10장" 같은 장 수 지시는 정확히 지킵니다.
+- **워드**: 본문 블록(문단 · 소제목 · 글머리 · 번호 목록 · 표+캡션 · 차트 · 강조 상자 · 인용 · 항목표) + 클릭되는 출처 링크.
+
+## 만들 수 있는 것 (규칙 엔진 · 키 없이)
 
 ### 엑셀 — 수식이 살아 있는 워크북
 - 조건 판정: 점수 열을 그대로 두고 `=IF(C5>=70,"합격","불합격")` 열을 더합니다. 점수를 고치면 판정이 다시 계산됩니다.
@@ -86,6 +116,10 @@ index.html · css/ · js/        GitHub Pages 정적 앱 (의존성 0, CDN 0)
   js/chartkit.js                PPT·Word 공통 네이티브 차트 파트
   js/design-packs.js            60팩 토큰 (MIT 명세)
   js/ingest.js                  파일 읽기 (xlsx·csv·pdf·docx·pptx·사진)
+  js/ai-engine.js               AI 파이프라인 (요구사항→조사→작성→검증→보완, Claude·OpenAI)
+  js/formula.js                 엑셀 수식 엔진 (251개 함수 · 동적 배열 · 스필)
+  js/xlsx-grid.js               AI 가 설계한 셀 단위 시트 → .xlsx
+  js/vendor/anthropic-sdk.js    공식 Claude SDK 번들 (MIT)
   js/websearch.js               웹 검색 (위키백과·Wikidata·OpenAlex·Crossref·HN·World Bank·OpenAI)
   js/prompt.js                  한 줄 요청 해석 (대상·판정 규칙·피벗 축)
   js/analyze.js                 숫자 계산 (통계·판정·그룹 집계)
@@ -118,6 +152,8 @@ cd c_engine && make && make test
 
 ```bash
 python3 tests/export_docs.py     # 브라우저에서 8개 시나리오 → 20개 파일
+node tests/qa_formula.js         # 수식 엔진 52개 사례 (XLOOKUP·FILTER·LET·IRR·STDEV.S …)
+node tests/qa_ai_mock.js         # AI 파이프라인 (키 없이 가짜 제공자): 출처 걸러내기·수식 오류 발견·보완
 python3 tests/qa_ooxml.py        # ZIP 무결성 + ISO/IEC 29500 XSD + OPC 정합성
 python3 tests/qa_open.py         # openpyxl · python-docx · python-pptx 교차 열기 + 문체
 python3 tests/qa_ui.py           # 화면 1440 / 390 — 콘솔 오류 0 · 가로 스크롤 0
@@ -144,12 +180,10 @@ python3 tests/qa_live.py         # 라이브(GitHub Pages) 점검 — 생성·40
 브라우저 테스트는 `playwright` 가 필요합니다. 이 환경에서 Chromium 이 `libnspr4` 를 찾지 못하면
 `LD_LIBRARY_PATH=/workspace/.libs/usr/lib/x86_64-linux-gnu` 를 붙여 실행하세요.
 
-## 고급 설정 (선택)
+## 설정
 
+- **AI 엔진** — 위 *AI 엔진* 절 참고. 제공자(Claude/OpenAI) · 키 · 모델 · 검토 깊이.
 - **작성자 · 부서** — 문서 정보표에 들어갑니다. 비워 두면 `—` 로 남습니다.
-- **OpenAI API 키** — 넣으면 문장만 다듬습니다. 숫자·단위가 하나라도 바뀌면 그 문장은 버리고 원문을 유지합니다.
-  키는 이 브라우저(localStorage)에만 저장되고 서버로 가지 않습니다. 키가 없으면 이 단계를 건너뜁니다.
-  (이 저장소를 만든 환경에는 키가 없어 실제 호출은 시험하지 못했고, 키 없이 도는 경로만 검증했습니다.)
 
 ## 제한
 
@@ -159,8 +193,10 @@ python3 tests/qa_live.py         # 라이브(GitHub Pages) 점검 — 생성·40
   실제 기사(뉴스)까지 넣으려면 `python3 python/app.py serve` 로 열거나 고급 설정에 OpenAI 키를 넣으세요.
   DuckDuckGo 즉시답변은 대부분 빈 응답입니다.
 - 검색 결과는 요약·제목·수치 문장 단위로 들어갑니다. 원문 전체를 읽어 요약하지는 않습니다(키 없이 도는 경로 기준).
-- OpenAI `web_search_preview` 경로는 이 저장소를 만든 환경에 키가 없어 실제 호출을 시험하지 못했습니다.
-  키가 없을 때 도는 공개 API 경로만 검증했습니다.
+- AI 엔진(Claude · OpenAI)의 실제 API 호출은 이 저장소를 만든 환경에 키가 없어 시험하지 못했습니다.
+  가짜 제공자로 전체 흐름(화면 · 체크리스트 · 보완 · 파일 생성 · XSD)을 검증했습니다(`tests/qa_ai_mock.js`).
+- 수식 엔진은 엑셀과 같은 결과를 내도록 만들었지만 모든 경계 사례가 같지는 않을 수 있습니다. 엑셀은 파일을 열 때 다시 계산하므로
+  최종 값은 엑셀 기준입니다. LibreOffice 24.2 이하는 `XLOOKUP` · `FILTER` · `UNIQUE` · `SORT` 를 몰라 `#NAME?` 으로 보입니다.
 - 스캔 이미지 PDF(글자 레이어 없음)는 읽지 않고 안내합니다. 사진으로 올리면 문서에 삽입됩니다.
 - GitHub Pages 는 저장소 설정에서 한 번 켜야 합니다: Settings → Pages → Source `Deploy from a branch` → `main` / `(root)`.
 - 네이티브 피벗·차트는 OOXML 규격으로 직접 만듭니다. 이 환경에 MS Office 가 없어 XSD·openpyxl·
@@ -170,6 +206,7 @@ python3 tests/qa_live.py         # 라이브(GitHub Pages) 점검 — 생성·40
 ## 라이선스
 
 - 앱 코드: MIT
+- `js/vendor/anthropic-sdk.js`: [@anthropic-ai/sdk](https://github.com/anthropics/anthropic-sdk-typescript) 1.22.0 번들 (MIT, `js/vendor/anthropic-sdk.LICENSE`)
 - PPT 디자인 명세·토큰: [epoko77-ai/design-diversity](https://github.com/epoko77-ai/design-diversity) (MIT).
   원자산·상표는 각 출처 라이선스를 따릅니다.
 - OOXML 스키마: ISO/IEC 29500 (검증용, `tests/ooxml-schema`).

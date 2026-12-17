@@ -382,4 +382,4 @@
     text: text,
     richText: richText
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -132,4 +132,4 @@
   }
 
   ATC.zip = { zip: zip, crc32: crc32, utf8: utf8, base64: base64 };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

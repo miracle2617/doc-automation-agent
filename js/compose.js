@@ -1004,4 +1004,4 @@
     docBriefs: docBriefs,
     planPivot: planPivot
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

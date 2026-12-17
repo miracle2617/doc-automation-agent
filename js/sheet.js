@@ -990,4 +990,4 @@
   }
 
   ATC.sheet = { build: build, judgeBook: judgeBook, pivotBook: pivotBook, dataBook: dataBook, templateBook: templateBook, webBook: webBook };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

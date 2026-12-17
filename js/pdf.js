@@ -730,4 +730,4 @@
     _parseToUnicode: parseToUnicode,
     supported: inflateOk
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

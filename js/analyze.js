@@ -180,4 +180,4 @@
     num: num,
     fmt: fmt
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

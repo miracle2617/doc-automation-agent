@@ -53,8 +53,10 @@
 
   function serCommon(se, i, spec, sheetName, first, last, cats) {
     return '<c:ser><c:idx val="' + i + '"/><c:order val="' + i + '"/>' +
-      '<c:tx><c:strRef><c:f>' + esc(ref(sheetName, se.nameCol || spec.catCol, first, first)) + '</c:f>' +
-      '<c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>' + esc(se.name || '') + '</c:v></c:pt></c:strCache></c:strRef></c:tx>' +
+      (se.nameRef
+        ? '<c:tx><c:strRef><c:f>' + esc(se.nameRef) + '</c:f>' +
+          '<c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>' + esc(se.name || '') + '</c:v></c:pt></c:strCache></c:strRef></c:tx>'
+        : '<c:tx><c:v>' + esc(se.name || '') + '</c:v></c:tx>') +
       '<c:spPr><a:solidFill><a:srgbClr val="' + (se.color || PALETTE[i % PALETTE.length]) + '"/></a:solidFill>' +
       '<a:ln w="19050"><a:solidFill><a:srgbClr val="' + (se.color || PALETTE[i % PALETTE.length]) + '"/></a:solidFill></a:ln></c:spPr>';
   }
@@ -352,4 +354,4 @@
     quoteSheet: quoteSheet,
     ref: ref
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

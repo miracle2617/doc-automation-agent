@@ -129,6 +129,18 @@
     return '<a:r>' + rpr + '<a:t>' + esc(text) + '</a:t></a:r>';
   }
 
+  /** "**굵게**" 표시를 굵은 글자 런으로 바꾼다 (짝이 안 맞는 표시는 지운다) */
+  function boldRuns(text, o) {
+    var t = String(text === null || text === undefined ? '' : text);
+    if (t.indexOf('**') < 0) return run(t, o);
+    var parts = t.split('**');
+    if (parts.length % 2 === 0) parts.splice(parts.length - 2, 2, parts[parts.length - 2] + parts[parts.length - 1]);
+    return parts.map(function (piece, i) {
+      if (!piece) return '';
+      return run(piece, i % 2 ? Object.assign({}, o, { bold: true }) : o);
+    }).join('') || run('', o);
+  }
+
   function para(text, o) {
     o = o || {};
     var ppr = '<a:pPr algn="' + algnOf(o.align) + '">' +
@@ -138,7 +150,7 @@
       '<a:buNone/></a:pPr>';
     var inner = Array.isArray(text) ? text.map(function (piece) {
       return typeof piece === 'string' ? run(piece, o) : run(piece.text, Object.assign({}, o, piece));
-    }).join('') : run(text, o);
+    }).join('') : boldRuns(text, o);
     return '<a:p>' + ppr + inner + '</a:p>';
   }
 
@@ -852,6 +864,426 @@
     return { shapes: s, bg: bgSpec };
   }
 
+  /* ==================================================================
+     AI 슬라이드 레이아웃 — report.slides 로 슬라이드마다 레이아웃을 고른다
+     · 글자 수에 맞춰 크기를 줄이고(최소 크기 아래로는 말줄임) 상자를 넘치지 않게 한다
+     ================================================================== */
+  function textUnits(t) {
+    t = String(t === null || t === undefined ? '' : t).replace(/\*\*/g, '');
+    var u = 0;
+    String(t || '').split('').forEach(function (ch) {
+      var c = ch.charCodeAt(0);
+      if (c >= 0x1100 && (c <= 0x11FF || (c >= 0x2E80 && c <= 0xA4CF) || (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFF60))) u += 1;
+      else if (ch === ' ') u += 0.3;
+      else if (/[A-Z0-9%#@]/.test(ch)) u += 0.62;
+      else u += 0.52;
+    });
+    return u;
+  }
+  /** 상자(인치)에 맞는 글자 크기 — 넘치면 줄이고, 최소 크기에서도 넘치면 자른다 */
+  function fit(text, wIn, hIn, base, min, lineH) {
+    var t = String(text === null || text === undefined ? '' : text).replace(/\s+/g, ' ').trim();
+    var lh = lineH || 1.3;
+    min = min || 8;
+    function lines(s, size) {
+      var perLine = (wIn * 72) / size;          /* 한 줄에 들어가는 전각 글자 수 */
+      return Math.max(1, Math.ceil(textUnits(s) / Math.max(1, perLine * 0.97)));
+    }
+    function height(s, size) { return lines(s, size) * size * lh / 72; }
+    for (var size = base; size >= min; size -= 0.5) {
+      if (height(t, size) <= hIn) return { text: t, size: size };
+    }
+    var cut = t;
+    while (cut.length > 4 && height(cut + '…', min) > hIn) cut = cut.slice(0, Math.floor(cut.length * 0.92));
+    return { text: cut === t ? t : cut.replace(/[\s,.·]+$/, '') + '…', size: min };
+  }
+  /** 글을 주어진 폭에 넣었을 때의 높이(인치) 추정 */
+  function estH(text, wIn, size, lh) {
+    if (!text) return 0;
+    var perLine = (wIn * 72) / size;
+    return Math.max(1, Math.ceil(textUnits(text) / Math.max(1, perLine * 0.97))) * size * (lh || 1.35) / 72;
+  }
+  function fitPara(text, wIn, hIn, base, min, o) {
+    var f = fit(text, wIn, hIn, base, min, (o && o.line) || 1.3);
+    return para(f.text, Object.assign({ size: f.size, color: T.ink, line: 1.3 }, o || {}, { size: f.size }));
+  }
+  function itemText(b) {
+    if (b === null || b === undefined) return { title: '', body: '' };
+    if (typeof b === 'string') return { title: '', body: b };
+    return { title: String(b.title || b.label || b.name || ''), body: String(b.body || b.text || b.desc || b.description || b.detail || '') };
+  }
+  function sourceLine(sl, s) {
+    var src = sl.source || sl.sources;
+    if (Array.isArray(src)) src = src.filter(Boolean).join(' · ');
+    var text = [sl.note, src ? '출처: ' + src : ''].filter(Boolean).join('   ');
+    if (!text) return;
+    var f = fit(text, 12.1, 0.3, 7.5, 6.5, 1.2);
+    s.push(textBox(nid(), inch(0.62), inch(6.58), inch(12.1), inch(0.3), [para(f.text, { size: f.size, color: T.soft, line: 1.2 })], {}));
+  }
+  function leadLine(sl, s, top) {
+    if (!sl.lead) return top;
+    var f = fit(sl.lead, 12.1, 0.62, 11.5, 9.5, 1.38);
+    s.push(textBox(nid(), inch(0.62), inch(top), inch(12.1), inch(0.62), [para(f.text, { size: f.size, color: T.soft, line: 1.38 })], {}));
+    return top + 0.72;
+  }
+  function headerFor(sl, page, total, deck, kicker) {
+    return slideHeader((sl.kicker || kicker) + (sl.section ? ' · ' + sl.section : ''), sl.title || '', page, total, deck.footer);
+  }
+
+  /* 글머리 — 제목+설명이 있는 항목은 2단, 최대 6개 */
+  function richBulletsSlide(sl, page, total, deck) {
+    var s = headerFor(sl, page, total, deck, 'INSIGHT');
+    var top = leadLine(sl, s, 1.98);
+    var items = (sl.bullets || sl.items || []).slice(0, 6).map(itemText);
+    var n = Math.max(1, items.length);
+    var bottom = 6.5;
+    var gap = 0.12;
+    var rowH = Math.min(1.05, (bottom - top - gap * (n - 1)) / n);
+    items.forEach(function (it, i) {
+      var y = top + i * (rowH + gap);
+      var chipRadius = T.rounded ? 0.2 : 0;
+      s.push(rect(nid(), inch(0.62), inch(y + 0.02), inch(0.36), inch(0.36), T.accent, chipRadius));
+      s.push(textBox(nid(), inch(0.62), inch(y + 0.09), inch(0.36), inch(0.24),
+        [para(String(i + 1), { size: 10, color: T.onAccent, bold: true, align: 'ctr' })], {}));
+      if (it.title) {
+        var tf = fit(it.title, 3.2, rowH - 0.05, 12, 9.5, 1.25);
+        s.push(textBox(nid(), inch(1.18), inch(y), inch(3.2), inch(rowH), [para(tf.text, { size: tf.size, color: T.ink, bold: true, line: 1.25, font: 'head' })], {}));
+        s.push(textBox(nid(), inch(4.55), inch(y), inch(8.15), inch(rowH), [fitPara(it.body, 8.15, rowH - 0.05, 11, 8.5, { color: T.ink, line: 1.35 })], {}));
+      } else {
+        s.push(textBox(nid(), inch(1.18), inch(y), inch(11.5), inch(rowH), [fitPara(it.body, 11.5, rowH - 0.05, 12.5, 9, { color: T.ink, line: 1.35 })], {}));
+      }
+      if (i < n - 1) s.push(line(nid(), inch(1.18), inch(y + rowH + gap / 2), inch(11.5), inch(0.006), T.border));
+    });
+    sourceLine(sl, s);
+    return s;
+  }
+
+  /* 카드 2~4장 (가로) — 숫자·제목·설명 */
+  function cardsSlide(sl, page, total, deck) {
+    var s = headerFor(sl, page, total, deck, 'OVERVIEW');
+    var top = leadLine(sl, s, 1.98);
+    var items = (sl.items || sl.cards || sl.bullets || []).slice(0, 6);
+    var n = Math.max(1, items.length);
+    var perRow = n <= 4 ? n : 3;
+    var rowsN = Math.ceil(n / perRow);
+    var gap = 0.2;
+    var w = (12.1 - gap * (perRow - 1)) / perRow;
+    var h = (6.45 - top - gap * (rowsN - 1)) / rowsN;
+    var needC = Math.max.apply(null, items.map(function (raw) {
+      var it = itemText(raw);
+      var hasV = raw && typeof raw === 'object' && (raw.value || raw.metric);
+      return 0.6 + (hasV ? 0.62 : 0) + (it.title ? estH(it.title, w - 0.48, 13.5, 1.2) + 0.1 : 0) + estH(it.body, w - 0.48, 10.5, 1.38) + 0.35;
+    }).concat([1.6]));
+    if (rowsN === 1 && needC < h) { var spare = h - Math.max(needC, h * 0.62); h -= spare; top += spare / 2.4; }
+    items.forEach(function (raw, i) {
+      var it = itemText(raw);
+      var value = raw && typeof raw === 'object' ? (raw.value || raw.metric || '') : '';
+      var col = i % perRow, row = Math.floor(i / perRow);
+      var x = 0.62 + col * (w + gap), y = top + row * (h + gap);
+      s.push(card(nid(), inch(x), inch(y), inch(w), inch(h), T.surface));
+      s.push(rect(nid(), inch(x), inch(y), inch(w), inch(0.05), i === 0 ? T.accent : (i % 2 ? T.accent2 : T.accent)));
+      var cy = y + 0.22;
+      s.push(textBox(nid(), inch(x + 0.24), inch(cy), inch(1.2), inch(0.3),
+        [para((i + 1 < 10 ? '0' : '') + (i + 1), { size: 11, color: T.accentText, bold: true, font: 'head' })], {}));
+      cy += 0.38;
+      if (value) {
+        var vf = fit(value, w - 0.48, 0.6, 24, 14, 1.1);
+        s.push(textBox(nid(), inch(x + 0.24), inch(cy), inch(w - 0.48), inch(0.6), [para(vf.text, { size: vf.size, color: T.ink, bold: true, font: 'head', line: 1.1 })], {}));
+        cy += 0.62;
+      }
+      if (it.title) {
+        var tf = fit(it.title, w - 0.48, 0.62, 13.5, 10, 1.2);
+        s.push(textBox(nid(), inch(x + 0.24), inch(cy), inch(w - 0.48), inch(0.62), [para(tf.text, { size: tf.size, color: T.ink, bold: true, line: 1.2, font: 'head' })], {}));
+        cy += Math.min(0.62, tf.size * 1.2 * Math.ceil(textUnits(tf.text) / ((w - 0.48) * 72 / tf.size)) / 72) + 0.1;
+      }
+      var bh = y + h - 0.2 - cy;
+      if (it.body && bh > 0.25) s.push(textBox(nid(), inch(x + 0.24), inch(cy), inch(w - 0.48), inch(bh), [fitPara(it.body, w - 0.48, bh, 10.5, 8, { color: T.soft, line: 1.38 })], {}));
+    });
+    sourceLine(sl, s);
+    return s;
+  }
+
+  /* 비교 — 왼쪽/오른쪽 두 칸 + 결론 */
+  function compareSlide(sl, page, total, deck) {
+    var s = headerFor(sl, page, total, deck, 'COMPARE');
+    var top = leadLine(sl, s, 1.98);
+    var sides = [sl.left || {}, sl.right || {}];
+    if (!sl.left && Array.isArray(sl.items) && sl.items.length >= 2) sides = sl.items.slice(0, 2);
+    var bottom = sl.verdict ? 5.75 : 6.45;
+    var w = 5.95;
+    sides.forEach(function (side, i) {
+      var x = 0.62 + i * (w + 0.2);
+      var hl = side.highlight || side.recommended;
+      s.push(card(nid(), inch(x), inch(top), inch(w), inch(bottom - top), hl ? T.accentSoft : T.surface));
+      s.push(rect(nid(), inch(x), inch(top), inch(w), inch(0.55), hl ? T.accent : (T.dark ? mixHex(T.ink, T.bg, 0.6) : T.ink)));
+      var headInk = hl ? T.onAccent : (T.dark ? T.bg : onColor(T.ink));
+      var tf = fit(side.title || side.name || (i ? 'B' : 'A'), w - 0.5, 0.36, 13, 9.5, 1.1);
+      s.push(textBox(nid(), inch(x + 0.25), inch(top + 0.11), inch(w - 0.5), inch(0.36), [para(tf.text, { size: tf.size, color: headInk, bold: true, font: 'head', line: 1.1 })], {}));
+      var list = (side.bullets || side.points || []).slice(0, 6);
+      var y = top + 0.72;
+      var each = Math.min(0.78, (bottom - 0.15 - y) / Math.max(1, list.length));
+      list.forEach(function (b) {
+        var it = itemText(b);
+        var txt = it.title ? it.title + ' — ' + it.body : it.body;
+        s.push(rect(nid(), inch(x + 0.27), inch(y + 0.09), inch(0.08), inch(0.08), hl ? T.accent : T.soft, T.rounded ? 0.5 : 0));
+        s.push(textBox(nid(), inch(x + 0.48), inch(y), inch(w - 0.75), inch(each), [fitPara(txt, w - 0.75, each - 0.04, 10.5, 8, { color: T.ink, line: 1.32 })], {}));
+        y += each;
+      });
+    });
+    if (sl.verdict) {
+      s.push(rect(nid(), inch(0.62), inch(5.88), inch(12.1), inch(0.62), T.band, cornerAdj()));
+      s.push(rect(nid(), inch(0.62), inch(5.88), inch(0.06), inch(0.62), T.accent));
+      s.push(textBox(nid(), inch(0.86), inch(5.96), inch(11.7), inch(0.48), [fitPara(sl.verdict, 11.7, 0.48, 11, 8.5, { color: T.ink, bold: true, line: 1.3 })], { anchor: 'ctr' }));
+    }
+    sourceLine(sl, s);
+    return s;
+  }
+
+  /* 단계(프로세스) — 가로 화살표 흐름 3~6단계 */
+  function processSlide(sl, page, total, deck) {
+    var s = headerFor(sl, page, total, deck, 'PROCESS');
+    var top = leadLine(sl, s, 2.0);
+    var steps = (sl.steps || sl.items || sl.bullets || []).slice(0, 6).map(itemText);
+    var n = Math.max(1, steps.length);
+    var gap = 0.16;
+    var w = (12.1 - gap * (n - 1)) / n;
+    var chevH = 0.62;
+    var need = chevH + 0.25 + 0.7 + Math.max.apply(null, steps.map(function (st) { return estH(st.body, w - 0.1, 10.5, 1.4); }).concat([0.4]));
+    top += Math.max(0, (6.3 - top - need) / 2.2);
+    steps.forEach(function (st, i) {
+      var x = 0.62 + i * (w + gap);
+      s.push(chevron(nid(), inch(x), inch(top), inch(w + (i < n - 1 ? 0.12 : 0)), inch(chevH), i === 0 ? T.accent : mixHex(T.accent, T.bg, Math.min(0.55, i * 0.12)), i === 0));
+      var lf = fit('STEP ' + (i + 1), w - 0.5, 0.3, 10, 8, 1);
+      s.push(textBox(nid(), inch(x + 0.28), inch(top + 0.17), inch(w - 0.5), inch(0.3),
+        [para(lf.text, { size: lf.size, color: onColor(i === 0 ? T.accent : mixHex(T.accent, T.bg, Math.min(0.55, i * 0.12))), bold: true })], {}));
+      var y = top + chevH + 0.25;
+      if (st.title) {
+        var tf = fit(st.title, w - 0.1, 0.62, 13, 9.5, 1.2);
+        s.push(textBox(nid(), inch(x + 0.05), inch(y), inch(w - 0.1), inch(0.62), [para(tf.text, { size: tf.size, color: T.ink, bold: true, line: 1.2, font: 'head' })], {}));
+        y += 0.7;
+      }
+      s.push(line(nid(), inch(x + 0.05), inch(y - 0.05), inch(0.5), inch(0.03), T.accent2));
+      var bh = 6.45 - y - 0.05;
+      if (st.body) s.push(textBox(nid(), inch(x + 0.05), inch(y + 0.08), inch(w - 0.1), inch(bh), [fitPara(st.body, w - 0.1, bh - 0.08, 10.5, 8, { color: T.soft, line: 1.4 })], {}));
+    });
+    sourceLine(sl, s);
+    return s;
+  }
+  function chevron(id, x, y, w, h, fill, first) {
+    return '<p:sp><p:nvSpPr><p:cNvPr id="' + id + '" name="Step ' + id + '"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>' +
+      '<p:spPr><a:xfrm><a:off x="' + x + '" y="' + y + '"/><a:ext cx="' + w + '" cy="' + h + '"/></a:xfrm>' +
+      '<a:prstGeom prst="' + (first ? 'homePlate' : 'chevron') + '"><a:avLst><a:gd name="adj" fmla="val 28000"/></a:avLst></a:prstGeom>' +
+      '<a:solidFill><a:srgbClr val="' + hex(fill) + '"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr>' +
+      '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="ko-KR"/></a:p></p:txBody></p:sp>';
+  }
+
+  /* 타임라인 — 시점·제목·설명 (최대 6개) */
+  function timelineSlide(sl, page, total, deck) {
+    var s = headerFor(sl, page, total, deck, 'TIMELINE');
+    var top = leadLine(sl, s, 2.0);
+    var ms = (sl.milestones || sl.items || []).slice(0, 6);
+    var n = Math.max(1, ms.length);
+    var needT = 0.62 + 0.32 + 0.7 + Math.max.apply(null, ms.map(function (m) { return estH(itemText(m).body, 12.1 / n - 0.2, 10, 1.4); }).concat([0.4]));
+    top += Math.max(0, (6.3 - top - needT) / 2.2);
+    var axisY = top + 0.62;
+    s.push(rect(nid(), inch(0.62), inch(axisY), inch(12.1), inch(0.03), T.border));
+    var w = 12.1 / n;
+    ms.forEach(function (raw, i) {
+      var it = itemText(raw);
+      var when = raw && typeof raw === 'object' ? (raw.when || raw.date || raw.period || '') : '';
+      var x = 0.62 + i * w;
+      var df = fit(when, w - 0.2, 0.32, 12, 8.5, 1.1);
+      s.push(textBox(nid(), inch(x), inch(top), inch(w - 0.2), inch(0.34), [para(df.text, { size: df.size, color: T.accentText, bold: true, font: 'head' })], {}));
+      s.push(rect(nid(), inch(x), inch(axisY - 0.08), inch(0.19), inch(0.19), i === n - 1 ? T.accent2 : T.accent, 0.5));
+      var y = axisY + 0.32;
+      if (it.title) {
+        var tf = fit(it.title, w - 0.2, 0.62, 12.5, 9.5, 1.2);
+        s.push(textBox(nid(), inch(x), inch(y), inch(w - 0.2), inch(0.62), [para(tf.text, { size: tf.size, color: T.ink, bold: true, line: 1.2, font: 'head' })], {}));
+        y += 0.7;
+      }
+      var bh = 6.45 - y;
+      if (it.body) s.push(textBox(nid(), inch(x), inch(y), inch(w - 0.2), inch(bh), [fitPara(it.body, w - 0.2, bh, 10, 8, { color: T.soft, line: 1.4 })], {}));
+    });
+    sourceLine(sl, s);
+    return s;
+  }
+
+  /* 큰 숫자 2~4개 + 해설 */
+  function statsSlide(sl, page, total, deck) {
+    var s = headerFor(sl, page, total, deck, 'KEY NUMBERS');
+    var top = leadLine(sl, s, 2.0);
+    var st = (sl.stats || sl.items || sl.kpis || []).slice(0, 4);
+    var n = Math.max(1, st.length);
+    var gap = 0.2;
+    var w = (12.1 - gap * (n - 1)) / n;
+    var h = Math.min(3.6, 6.45 - top);
+    st.forEach(function (k, i) {
+      var x = 0.62 + i * (w + gap);
+      s.push(card(nid(), inch(x), inch(top), inch(w), inch(h), T.surface));
+      s.push(rect(nid(), inch(x), inch(top), inch(0.06), inch(h), i === 0 ? T.accent : T.accent2));
+      var vf = fit(k.value || '', w - 0.5, 0.95, n <= 2 ? 44 : 34, 16, 1.05);
+      s.push(textBox(nid(), inch(x + 0.3), inch(top + 0.3), inch(w - 0.5), inch(1.0), [para(vf.text, { size: vf.size, color: i === 0 ? T.accentText : T.ink, bold: true, font: 'head', line: 1.05 })], {}));
+      var lf = fit(k.label || '', w - 0.5, 0.5, 12.5, 9, 1.2);
+      s.push(textBox(nid(), inch(x + 0.3), inch(top + 1.42), inch(w - 0.5), inch(0.5), [para(lf.text, { size: lf.size, color: T.ink, bold: true, line: 1.2 })], {}));
+      var nh = h - 2.05;
+      if ((k.note || k.body) && nh > 0.3) s.push(textBox(nid(), inch(x + 0.3), inch(top + 1.95), inch(w - 0.5), inch(nh), [fitPara(k.note || k.body, w - 0.5, nh - 0.1, 10, 8, { color: T.soft, line: 1.38 })], {}));
+    });
+    var restY = top + h + 0.2;
+    if (sl.bullets && sl.bullets.length && restY < 6.2) {
+      var txt = sl.bullets.slice(0, 2).map(function (b) { var it = itemText(b); return it.title ? it.title + ': ' + it.body : it.body; }).join('   ·   ');
+      s.push(textBox(nid(), inch(0.62), inch(restY), inch(12.1), inch(6.5 - restY), [fitPara(txt, 12.1, 6.5 - restY - 0.05, 11, 8.5, { color: T.ink, line: 1.35 })], {}));
+    }
+    sourceLine(sl, s);
+    return s;
+  }
+
+  /* 한 문장 메시지 (결론·인용) */
+  function statementSlide(sl, page, total, deck) {
+    var s = headerFor(sl, page, total, deck, 'KEY MESSAGE');
+    var msg = sl.statement || sl.quote || sl.lead || '';
+    s.push(rect(nid(), inch(0.62), inch(2.4), inch(0.08), inch(2.3), T.accent));
+    var f = fit(msg, 11.2, 2.3, 30, 16, 1.25);
+    s.push(textBox(nid(), inch(1.0), inch(2.4), inch(11.2), inch(2.3), [para(f.text, { size: f.size, color: T.ink, bold: true, line: 1.25, font: 'head' })], { anchor: 'ctr' }));
+    var sub = sl.statement || sl.quote ? sl.lead : '';
+    var by = sl.by || sl.attribution;
+    if (sub || by) {
+      s.push(textBox(nid(), inch(1.0), inch(4.95), inch(11.2), inch(1.1), [fitPara([sub, by ? '— ' + by : ''].filter(Boolean).join('  '), 11.2, 1.0, 12, 9, { color: T.soft, line: 1.4 })], {}));
+    }
+    var items = (sl.bullets || []).slice(0, 3);
+    items.forEach(function (b, i) {
+      var it = itemText(b);
+      var x = 1.0 + i * 3.8;
+      s.push(textBox(nid(), inch(x), inch(5.6), inch(3.6), inch(0.9), [fitPara(it.title ? it.title + ' — ' + it.body : it.body, 3.6, 0.85, 10, 8, { color: T.ink, line: 1.35 })], {}));
+    });
+    sourceLine(sl, s);
+    return s;
+  }
+
+  /* 표 + 오른쪽 해설 (해설이 있으면 표 폭을 줄인다) */
+  function richTableSlide(sl, page, total, deck) {
+    var s = headerFor(sl, page, total, deck, 'DATA');
+    var top = leadLine(sl, s, 1.98);
+    var tb = sl.table || {};
+    var cols = tb.cols || tb.columns || (tb.rows && tb.rows[0]) || [];
+    var body = tb.cols || tb.columns ? (tb.rows || []) : (tb.rows || []).slice(1);
+    var notes = (sl.bullets || []).slice(0, 4);
+    var tw = notes.length ? 8.55 : 12.1;
+    var maxRows = Math.max(3, Math.min(12, Math.floor((6.45 - top - 0.4) / 0.3)));
+    var shown = [cols].concat(body.slice(0, maxRows));
+    var rowH = Math.min(0.42, Math.max(0.27, (6.45 - top - 0.4) / Math.max(1, shown.length - 1)));
+    var nCols = Math.max.apply(null, shown.map(function (r) { return r.length; }));
+    var sz = nCols >= 7 ? 8 : nCols >= 5 ? 8.5 : 9.5;
+    s.push(tableShape(nid(), inch(0.62), inch(top), inch(tw), shown.map(function (r) { return r.map(function (v) { return C.truncate(String(v === null || v === undefined ? '' : v), nCols >= 6 ? 26 : 44); }); }), {
+      weights: tb.weights, aligns: tb.aligns, size: sz, headSize: sz - 0.5, rowH: rowH
+    }));
+    if (body.length > maxRows) {
+      s.push(textBox(nid(), inch(0.62), inch(6.36), inch(tw), inch(0.22),
+        [para('전체 ' + body.length + '행 중 ' + maxRows + '행 표시 · 전체 데이터는 Excel 참조', { size: 7.5, color: T.soft })], {}));
+    }
+    if (notes.length) {
+      var x = 9.37;
+      s.push(card(nid(), inch(x), inch(top), inch(3.35), inch(6.4 - top), T.surface));
+      s.push(rect(nid(), inch(x), inch(top), inch(0.05), inch(6.4 - top), T.accent));
+      s.push(textBox(nid(), inch(x + 0.22), inch(top + 0.18), inch(2.9), inch(0.26), [para(sl.notesTitle || '핵심 포인트', { size: 9, color: T.accentText, bold: true })], {}));
+      var each = (6.4 - top - 0.6) / notes.length;
+      notes.forEach(function (b, i) {
+        var it = itemText(b);
+        s.push(textBox(nid(), inch(x + 0.22), inch(top + 0.55 + i * each), inch(2.95), inch(each - 0.08),
+          [fitPara(it.title ? it.title + ' — ' + it.body : it.body, 2.95, each - 0.1, 10, 8, { color: T.ink, line: 1.35 })], {}));
+      });
+    }
+    sourceLine(sl, s);
+    return s;
+  }
+
+  /* 차트 슬라이드 (AI 스펙) — 기존 chartSlide 를 재사용하되 해설·출처를 맞춘다 */
+  function richChartSlide(sl, page, total, deck) {
+    var section = { heading: sl.section || '', takeaway: sl.title, chart: sl.chart, bullets: (sl.bullets || []).map(function (b) { var it = itemText(b); return it.title ? it.title + ' — ' + it.body : it.body; }) };
+    var s = headerFor(sl, page, total, deck, 'CHART');
+    var top = leadLine(sl, s, 1.98);
+    var hasNotes = section.bullets.length > 0;
+    var cw = hasNotes ? 8.7 : 12.1;
+    s.push(chartShape(nid(), inch(0.62), inch(top), inch(cw), inch(6.45 - top), 'rId2', sl.title || '차트'));
+    if (hasNotes) {
+      var x = 9.55;
+      s.push(card(nid(), inch(x), inch(top), inch(3.17), inch(6.45 - top), T.surface));
+      s.push(rect(nid(), inch(x), inch(top), inch(0.045), inch(6.45 - top), T.accent));
+      s.push(textBox(nid(), inch(x + 0.22), inch(top + 0.18), inch(2.75), inch(0.24), [para(sl.notesTitle || '읽는 법', { size: 9, color: T.accentText, bold: true })], {}));
+      var each = (6.45 - top - 0.6) / Math.min(4, section.bullets.length);
+      section.bullets.slice(0, 4).forEach(function (b, i) {
+        s.push(textBox(nid(), inch(x + 0.22), inch(top + 0.55 + i * each), inch(2.75), inch(each - 0.08), [fitPara(b, 2.75, each - 0.1, 10, 8, { color: T.ink, line: 1.35 })], {}));
+      });
+    }
+    sourceLine(sl, s);
+    return s;
+  }
+
+  /* 요약 (AI 스펙) — 결론 문장 + KPI + 핵심 3줄 */
+  function richSummarySlide(sl, page, total, deck) {
+    var s = headerFor(sl, page, total, deck, 'EXECUTIVE SUMMARY');
+    var y = 1.98;
+    if (sl.lead) {
+      var lf = fit(sl.lead, 12.1, 0.8, 13, 10, 1.4);
+      s.push(textBox(nid(), inch(0.62), inch(y), inch(12.1), inch(0.8), [para(lf.text, { size: lf.size, color: T.ink, line: 1.4 })], {}));
+      y += 0.9;
+    }
+    var k = sl.kpis || sl.stats || [];
+    if (k.length) { s = s.concat(kpiCards(k, inch(0.62), inch(y), inch(12.1), inch(1.35))); y += 1.6; }
+    var pts = (sl.bullets || sl.points || []).slice(0, 5).map(itemText);
+    var each = Math.min(0.62, (6.5 - y) / Math.max(1, pts.length));
+    pts.forEach(function (p, i) {
+      var yy = y + i * each;
+      s.push(rect(nid(), inch(0.62), inch(yy + 0.08), inch(0.1), inch(0.1), T.accent, T.rounded ? 0.5 : 0));
+      s.push(textBox(nid(), inch(0.86), inch(yy), inch(11.8), inch(each), [fitPara(p.title ? p.title + ' — ' + p.body : p.body, 11.8, each - 0.04, 11, 8.5, { color: T.ink, line: 1.3 })], {}));
+    });
+    sourceLine(sl, s);
+    return s;
+  }
+
+  /* 출처 슬라이드 — 리서치 결과의 URL 목록 */
+  function sourcesSlide(sl, page, total, deck) {
+    var s = headerFor(sl, page, total, deck, 'REFERENCES');
+    var list = (sl.sources || []).slice(0, 14);
+    var perCol = list.length > 7 ? Math.ceil(list.length / 2) : list.length;
+    var colW = list.length > 7 ? 5.95 : 12.1;
+    list.forEach(function (src, i) {
+      var col = Math.floor(i / Math.max(1, perCol)), row = i % Math.max(1, perCol);
+      var x = 0.62 + col * (colW + 0.2), y = 2.0 + row * 0.62;
+      var title = typeof src === 'string' ? src : (src.title || src.url || '');
+      var meta = typeof src === 'string' ? '' : [src.publisher, src.date, src.url].filter(Boolean).join(' · ');
+      s.push(textBox(nid(), inch(x), inch(y), inch(0.45), inch(0.3), [para('[' + (i + 1) + ']', { size: 9, color: T.accentText, bold: true })], {}));
+      s.push(textBox(nid(), inch(x + 0.5), inch(y), inch(colW - 0.5), inch(0.3), [fitPara(title, colW - 0.5, 0.28, 10, 8, { color: T.ink, bold: true, line: 1.15 })], {}));
+      if (meta) s.push(textBox(nid(), inch(x + 0.5), inch(y + 0.29), inch(colW - 0.5), inch(0.26), [fitPara(meta, colW - 0.5, 0.24, 8, 6.5, { color: T.soft, line: 1.1 })], {}));
+    });
+    return s;
+  }
+
+  var RICH = {
+    bullets: richBulletsSlide, list: richBulletsSlide, insight: richBulletsSlide,
+    cards: cardsSlide, grid: cardsSlide, compare: compareSlide, versus: compareSlide,
+    process: processSlide, steps: processSlide, timeline: timelineSlide, roadmap: timelineSlide,
+    stats: statsSlide, numbers: statsSlide, kpi: statsSlide, statement: statementSlide, quote: statementSlide,
+    table: richTableSlide, chart: richChartSlide, summary: richSummarySlide, sources: sourcesSlide, references: sourcesSlide
+  };
+  /** AI 슬라이드 스펙 → 렌더 계획 (표지·목차·마무리는 자동) */
+  function planFromSlides(report) {
+    var plan = [{ type: 'cover' }];
+    var slides = (report.slides || []).filter(function (sl) { return sl && typeof sl === 'object'; });
+    if (report.toc && report.toc.length) plan.push({ type: 'toc' });
+    slides.forEach(function (sl) {
+      var layout = String(sl.layout || sl.type || 'bullets').toLowerCase();
+      if (layout === 'cover' || layout === 'closing' || layout === 'toc') return;
+      if (layout === 'chart' && !(sl.chart && sl.chart.cats && sl.chart.cats.length && sl.chart.series && sl.chart.series.length)) layout = sl.table ? 'table' : 'bullets';
+      if (layout === 'table' && !(sl.table && (sl.table.rows || []).length)) layout = 'bullets';
+      if (!RICH[layout]) layout = sl.steps ? 'process' : sl.milestones ? 'timeline' : sl.stats ? 'stats' : sl.left ? 'compare' : sl.items ? 'cards' : 'bullets';
+      plan.push({ type: layout === 'chart' ? 'chart' : 'rich', layout: layout, slide: sl });
+    });
+    var photos = (report.images || []).slice(0, 6);
+    if (photos.length) plan.push({ type: 'photo', images: photos });
+    plan.push({ type: 'closing' });
+    return plan;
+  }
+
   /* -------------------------------------------------------------- assemble */
   function build(report, design) {
     T = themeOf(design);
@@ -876,6 +1308,8 @@
     };
 
     var plan = [];
+    if (report.slides && report.slides.length) plan = planFromSlides(report);
+    else {
     plan.push({ type: 'cover' });
     if (report.toc && report.toc.length) plan.push({ type: 'toc' });
     plan.push({ type: 'summary' });
@@ -890,6 +1324,7 @@
     if (report.ab) plan.push({ type: 'ab', proposal: report.ab });
     if (report.roadmap) plan.push({ type: 'roadmap' });
     plan.push({ type: 'closing' });
+    }
 
     var media = [];
     (report.images || []).slice(0, 6).forEach(function (img, i) {
@@ -928,10 +1363,16 @@
       else if (sl.type === 'ab') out = { shapes: abSlide(sl.proposal, page, total, deck), bg: T.bg };
       else if (sl.type === 'roadmap') out = { shapes: roadmapSlide(report.state, page, total, deck), bg: T.bg };
       else if (sl.type === 'toc') out = { shapes: tocSlide(deck, page, total), bg: T.bg };
+      else if (sl.type === 'rich') out = { shapes: RICH[sl.layout](sl.slide, page, total, deck), bg: T.bg };
       else if (sl.type === 'chart') {
         chartNo += 1;
-        out = { shapes: chartSlide(sl.section, page, total, deck), bg: T.bg };
-        chartParts.push(sl.section.chart);
+        if (sl.slide) {
+          out = { shapes: richChartSlide(sl.slide, page, total, deck), bg: T.bg };
+          chartParts.push(sl.slide.chart);
+        } else {
+          out = { shapes: chartSlide(sl.section, page, total, deck), bg: T.bg };
+          chartParts.push(sl.section.chart);
+        }
       }
       else if (sl.type === 'photo') out = photoSlide(sl.images, page, total, deck);
       else out = closingSlide(deck, page, total);
@@ -1087,7 +1528,7 @@
       coverSlide: coverSlide, summarySlide: summarySlide, tableSlide: tableSlide,
       abSlide: abSlide, roadmapSlide: roadmapSlide, tablePalette: tablePalette,
       tocSlide: tocSlide, chartSlide: chartSlide, chartPartsOf: chartPartsOf,
-      themeOf: themeOf
+      themeOf: themeOf, fit: fit, planFromSlides: planFromSlides
     }
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

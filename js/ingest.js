@@ -199,4 +199,4 @@
   }
 
   ATC.ingest = { readFiles: readFiles, parseTextTables: parseTextTables, extOf: extOf };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -48,19 +48,21 @@
     gridText: 25, gridDecimal: 26, gridPct: 27, brand: 28, dashHead: 29
   };
 
-  function stylesXml() {
+  function stylesXml(reg) {
+    reg = reg || { numFmts: [], fonts: [], fills: [], borders: [], xfs: [] };
     var numFmts =
-      '<numFmts count="6">' +
+      '<numFmts count="' + (6 + reg.numFmts.length) + '">' +
       '<numFmt numFmtId="164" formatCode="#,##0"/>' +
       '<numFmt numFmtId="165" formatCode="#,##0.0"/>' +
       '<numFmt numFmtId="166" formatCode="0.0%"/>' +
       '<numFmt numFmtId="167" formatCode="yyyy-mm-dd"/>' +
       '<numFmt numFmtId="168" formatCode="#,##0;[Red]-#,##0"/>' +
       '<numFmt numFmtId="169" formatCode="#,##0원"/>' +
+      reg.numFmts.map(function (f) { return '<numFmt numFmtId="' + f.id + '" formatCode="' + esc(f.code) + '"/>'; }).join('') +
       '</numFmts>';
 
     var fonts =
-      '<fonts count="11">' +
+      '<fonts count="' + (11 + reg.fonts.length) + '">' +
       '<font><sz val="10"/><color rgb="FF' + INK + '"/><name val="맑은 고딕"/><family val="2"/></font>' +
       '<font><sz val="9.5"/><b/><color rgb="FFFFFFFF"/><name val="맑은 고딕"/><family val="2"/></font>' +
       '<font><sz val="10"/><b/><color rgb="FF' + INK + '"/><name val="맑은 고딕"/><family val="2"/></font>' +
@@ -72,10 +74,11 @@
       '<font><sz val="8.5"/><color rgb="FF' + MUTED + '"/><name val="맑은 고딕"/><family val="2"/></font>' +
       '<font><sz val="9"/><b/><color rgb="FFFFFFFF"/><name val="맑은 고딕"/><family val="2"/></font>' +
       '<font><sz val="9"/><b/><color rgb="FF' + INK + '"/><name val="맑은 고딕"/><family val="2"/></font>' +
+      reg.fonts.join('') +
       '</fonts>';
 
     var fills =
-      '<fills count="9">' +
+      '<fills count="' + (9 + reg.fills.length) + '">' +
       '<fill><patternFill patternType="none"/></fill>' +
       '<fill><patternFill patternType="gray125"/></fill>' +
       '<fill><patternFill patternType="solid"><fgColor rgb="FF' + HEAD_BG + '"/><bgColor indexed="64"/></patternFill></fill>' +
@@ -85,14 +88,16 @@
       '<fill><patternFill patternType="solid"><fgColor rgb="FFE8F5E9"/><bgColor indexed="64"/></patternFill></fill>' +
       '<fill><patternFill patternType="solid"><fgColor rgb="FFFDE7E7"/><bgColor indexed="64"/></patternFill></fill>' +
       '<fill><patternFill patternType="solid"><fgColor rgb="FFFFF4E5"/><bgColor indexed="64"/></patternFill></fill>' +
+      reg.fills.join('') +
       '</fills>';
 
     var borders =
-      '<borders count="3">' +
+      '<borders count="' + (3 + reg.borders.length) + '">' +
       '<border><left/><right/><top/><bottom/><diagonal/></border>' +
       '<border><left/><right/><top/><bottom style="thin"><color rgb="FF' + LINE + '"/></bottom><diagonal/></border>' +
       '<border><left style="thin"><color rgb="FF' + LINE + '"/></left><right style="thin"><color rgb="FF' + LINE + '"/></right>' +
       '<top style="thin"><color rgb="FF' + LINE + '"/></top><bottom style="thin"><color rgb="FF' + LINE + '"/></bottom><diagonal/></border>' +
+      reg.borders.join('') +
       '</borders>';
 
     /* 조건부 서식 전용 차이 서식(dxf) — 값에 따라 색이 바뀐다 */
@@ -114,7 +119,7 @@
       return '<xf ' + attrs + '>' + inner + '</xf>';
     }
 
-    var cellXfs = '<cellXfs count="30">' +
+    var cellXfs = '<cellXfs count="' + (30 + reg.xfs.length) + '">' +
       xf(0, 0, 0, 0, '') +                                                   // 0 default
       xf(0, 1, 2, 0, 'vertical="center" horizontal="center" wrapText="1"') +  // 1 header
       xf(0, 0, 0, 1, 'vertical="center"') +                                   // 2 text
@@ -145,6 +150,7 @@
       xf(166, 0, 0, 2, 'vertical="center" horizontal="right"') +              // 27 grid pct
       xf(0, 1, 2, 0, 'vertical="center" horizontal="left"') +                 // 28 brand bar
       xf(0, 9, 2, 2, 'vertical="center" horizontal="left" wrapText="1"') +    // 29 section head
+      reg.xfs.join('') +
       '</cellXfs>';
 
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -526,7 +532,7 @@
       '</worksheet>';
   }
 
-  function workbookXml(sheets, pivots) {
+  function workbookXml(sheets, pivots, names) {
     var sheetEls = sheets.map(function (s, i) {
       return '<sheet name="' + esc(s.name) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>';
     }).join('');
@@ -540,12 +546,15 @@
       '<workbookPr/>' +
       '<bookViews><workbookView xWindow="0" yWindow="0" windowWidth="24000" windowHeight="14000" activeTab="0"/></bookViews>' +
       '<sheets>' + sheetEls + '</sheets>' +
+      (names && names.length ? '<definedNames>' + names.map(function (n) {
+        return '<definedName name="' + esc(n.name) + '">' + esc(n.ref) + '</definedName>';
+      }).join('') + '</definedNames>' : '') +
       '<calcPr calcId="191029" fullCalcOnLoad="1"/>' +
       (cacheEls ? '<pivotCaches>' + cacheEls + '</pivotCaches>' : '') +
       '</workbook>';
   }
 
-  function workbookRels(sheets, pivots) {
+  function workbookRels(sheets, pivots, hasMeta) {
     var rels = sheets.map(function (s, i) {
       return '<Relationship Id="rId' + (i + 1) + '" Type="' + REL.worksheet + '" Target="worksheets/sheet' + (i + 1) + '.xml"/>';
     }).join('');
@@ -553,11 +562,21 @@
     (pivots || []).forEach(function (pv) {
       rels += '<Relationship Id="rId' + (sheets.length + 1 + pv.__index) + '" Type="' + REL.pivotCacheDefinition + '" Target="pivotCache/pivotCacheDefinition' + pv.cacheId + '.xml"/>';
     });
+    if (hasMeta) rels += '<Relationship Id="rIdMeta" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sheetMetadata" Target="metadata.xml"/>';
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + rels + '</Relationships>';
   }
 
-  function contentTypes(sheets, charts, tableParts, pivots, mediaParts) {
+  /* 동적 배열(FILTER·SORT·UNIQUE …) 셀이 쓰는 메타데이터 — 엑셀 365 가 퍼지는 수식으로 읽는다 */
+  function metadataXml() {
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray">' +
+      '<metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes>' +
+      '<futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata>' +
+      '<cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>';
+  }
+
+  function contentTypes(sheets, charts, tableParts, pivots, mediaParts, hasMeta) {
     var imgDefaults = '';
     var exts = {};
     (mediaParts || []).forEach(function (m) { exts[m.name.split('.').pop()] = 1; });
@@ -591,6 +610,7 @@
       '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
       overrides +
       '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+      (hasMeta ? '<Override PartName="/xl/metadata.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"/>' : '') +
       chartOverrides + drawingOverrides + tableOverrides + pivotOverrides +
       '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>' +
       '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>' +
@@ -654,6 +674,18 @@
     var charts = (workbook.charts || []).slice();
     var pivots = (workbook.pivots || []).slice();
     var pictures = (workbook.pictures || []).slice();
+    var grid = workbook.gridPrep || null;
+    var reg = grid ? new ATC.xlsxGrid.StyleRegistry({ fonts: 11, fills: 9, borders: 3, xfs: 30 }) : null;
+    if (grid) {
+      workbook = Object.assign({}, workbook, {
+        sheets: grid.sheets.map(function (gs, gi) {
+          return { name: gs.name, gridIndex: gi, tables: ATC.xlsxGrid.tableSpecs(grid, gi) };
+        })
+      });
+      grid.sheets.forEach(function (gs, gi) {
+        ATC.xlsxGrid.chartSpecs(grid, gi).forEach(function (ch) { ch.sheetIndex = gi; charts.push(ch); });
+      });
+    }
     var sheets = (workbook.sheets || []).map(function (s) {
       return Object.assign({}, s, { name: sheetSafeName(s.name || s.title, used) });
     });
@@ -702,7 +734,13 @@
     });
 
     /* 2) 시트 XML — 이때 표 블록 위치(__marks)가 기록된다 */
-    var sheetXmls = sheets.map(function (s) { return sheetXml(s); });
+    var hasMeta = false;
+    var sheetXmls = sheets.map(function (s, si) {
+      if (s.gridIndex === undefined) return sheetXml(s);
+      var out = ATC.xlsxGrid.sheetXml(grid, s.gridIndex, reg, { relIds: s.__relIds, tables: s.__tables, tabSelected: si === 0 });
+      if (out.dynamic) hasMeta = true;
+      return out.xml;
+    });
 
     /* 3) 피벗 파트 — 방금 기록한 피벗 표 위치를 ref 로 쓴다 */
     var files = [];
@@ -785,17 +823,28 @@
     });
 
     var head = [
-      { name: '[Content_Types].xml', data: contentTypes(sheets, charts, tableParts, pivots, mediaParts) },
+      { name: '[Content_Types].xml', data: contentTypes(sheets, charts, tableParts, pivots, mediaParts, hasMeta) },
       { name: '_rels/.rels', data: rootRels() },
-      { name: 'xl/workbook.xml', data: workbookXml(sheets, pivots) },
-      { name: 'xl/_rels/workbook.xml.rels', data: workbookRels(sheets, pivots) },
-      { name: 'xl/styles.xml', data: stylesXml() }
+      { name: 'xl/workbook.xml', data: workbookXml(sheets, pivots, grid ? definedNames(grid) : null) },
+      { name: 'xl/_rels/workbook.xml.rels', data: workbookRels(sheets, pivots, hasMeta) },
+      { name: 'xl/styles.xml', data: stylesXml(reg || undefined) }
     ];
+    if (hasMeta) head.push({ name: 'xl/metadata.xml', data: metadataXml() });
     files = head.concat(files);
     files.push({ name: 'docProps/core.xml', data: coreXml(workbook.title) });
     files.push({ name: 'docProps/app.xml', data: appXml() });
     mediaParts.forEach(function (m) { files.push(m); });
     return ATC.zip.zip(files);
+  }
+
+  function definedNames(grid) {
+    return (grid.spec.names || []).filter(function (n) {
+      return n && n.name && n.ref && /^[A-Za-z_\u3131-\uD79D][A-Za-z0-9_.\u3131-\uD79D]*$/.test(n.name) && !/^[A-Za-z]{1,3}\d+$/.test(n.name);
+    }).map(function (n) {
+      var ref = String(n.ref).replace(/^=/, '');
+      try { ref = ATC.formula.toFile(ref); } catch (e) { /* 그대로 */ }
+      return { name: n.name, ref: ref };
+    });
   }
 
   ATC.xlsx = {
@@ -805,4 +854,4 @@
     colLetter: colLetter,
     XF: XF
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

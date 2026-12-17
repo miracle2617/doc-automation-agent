@@ -327,9 +327,20 @@
     var weak = ['올린', '첨부', '이', '그', '저', '위', '아래', '해당', '파일', '내용'];
     var ruleLike = /^\d/.test(plan.title) || /(이상|미만|초과|이하|합격|불합격)/.test(plan.title);
     if (ruleLike && !/[가-힣]{2,}\s*[가-힣]/.test(plan.title.replace(/(이상|미만|초과|이하|합격|불합격)/g, ''))) plan.title = '';
-    if (ctx && (ctx.tables || []).length && (!plan.title || plan.title.length < 4 || weak.indexOf(plan.title) >= 0)) {
+    /* "올린 내용을" 처럼 가리키는 말·조사만 남았는가 */
+    var pointerOnly = !!plan.title && plan.title.split(/\s+/).every(function (w) {
+      var bare = w.replace(/(으로|에서|에게|을|를|이|가|은|는|로|의|와|과|도|만)$/, '');
+      return !bare || weak.indexOf(bare) >= 0 || weak.indexOf(w) >= 0 || /^(자료|문서|보고서|것)$/.test(bare);
+    });
+    if (ctx && (ctx.tables || []).length && (!plan.title || plan.title.length < 4 || weak.indexOf(plan.title) >= 0 || pointerOnly)) {
       var src2 = s(ctx.tables[0].source || ctx.tables[0].name).replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
       if (src2) plan.title = src2;
+    } else if (pointerOnly && ctx && (ctx.docs || []).length) {
+      var d2 = ctx.docs[0];
+      plan.fileName = s(d2.name);
+      plan.title = s(d2.title) || s(d2.name).replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+    } else if (pointerOnly) {
+      plan.title = '';
     }
     if (!plan.title || plan.title.length < 3) plan.title = kind === 'minutes' ? '회의록' : kind === 'draft' ? '업무 기안' : kind === 'proposal' ? '제안' : '업무 보고';
     plan.title = plan.title.replace(/\s{2,}/g, ' ').slice(0, 46);
@@ -344,4 +355,4 @@
     cleanTitle: cleanTitle,
     OP_TEXT: OP_TEXT
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

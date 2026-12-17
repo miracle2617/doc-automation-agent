@@ -47,6 +47,7 @@
       (o.spacing ? '<w:spacing w:val="' + o.spacing + '"/>' : '') +
       (o.size ? '<w:sz w:val="' + Math.round(o.size * 2) + '"/><w:szCs w:val="' + Math.round(o.size * 2) + '"/>' : '') +
       (o.italic ? '<w:i/><w:iCs/>' : '') +
+      (o.underline ? '<w:u w:val="single"/>' : '') +
       '</w:rPr>';
     return '<w:r>' + rpr + '<w:t xml:space="preserve">' + esc(text) + '</w:t></w:r>';
   }
@@ -57,7 +58,8 @@
       (o.style ? '<w:pStyle w:val="' + o.style + '"/>' : '') +
       (o.keepNext ? '<w:keepNext/>' : '') +
       (o.border ? '<w:pBdr><w:bottom w:val="single" w:sz="' + (o.borderSz || 6) + '" w:space="2" w:color="' + hex(o.borderColor || LINE) + '"/></w:pBdr>' : '') +
-      '<w:spacing w:before="' + (o.before === undefined ? 0 : Math.round(o.before * 20)) + '" w:after="' + (o.after === undefined ? 120 : Math.round(o.after * 20)) + '"' +
+      /* before/after 는 twip(1/20pt) 값 — 호출부가 이미 twip 으로 넘긴다 */
+      '<w:spacing w:before="' + (o.before === undefined ? 0 : Math.round(o.before)) + '" w:after="' + (o.after === undefined ? 120 : Math.round(o.after)) + '"' +
       (o.line ? ' w:line="' + Math.round(o.line * 240) + '" w:lineRule="auto"' : '') + '/>' +
       (o.indent ? '<w:ind w:left="' + o.indent + '"/>' : '') +
       (o.align ? '<w:jc w:val="' + jcOf(o.align) + '"/>' : '') +
@@ -159,6 +161,119 @@
   /* ---------------------------------------------------------------- parts */
   function pageBreak() {
     return '<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>';
+  }
+
+  /* 빌드 한 번 동안 쌓이는 차트·번호목록·링크 (rels/numbering 생성에 쓴다) */
+  var CHARTS = [], NUM_LISTS = 0, LINKS = [];
+  function resetParts() { CHARTS = []; NUM_LISTS = 0; LINKS = []; }
+  function addChart(chart) {
+    CHARTS.push(chart);
+    return chartParagraph('rIdC' + CHARTS.length, CHARTS.length - 1);
+  }
+  function hyperlink(text, url, o) {
+    var safe = String(url || '').trim();
+    if (!/^https?:\/\//i.test(safe)) return run(text, o);
+    LINKS.push(safe);
+    var rid = 'rIdL' + LINKS.length;
+    return '<w:hyperlink r:id="' + rid + '" w:history="1">' +
+      run(text, Object.assign({}, o || {}, { color: ACCENT, underline: true })) + '</w:hyperlink>';
+  }
+  function numbered(items, o) {
+    NUM_LISTS += 1;
+    var numId = 1 + NUM_LISTS;
+    return items.map(function (t) {
+      return '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="' + numId + '"/></w:numPr>' +
+        '<w:spacing w:before="0" w:after="70" w:line="300" w:lineRule="auto"/></w:pPr>' +
+        richRuns(t, Object.assign({ size: 10.5, color: '334155' }, o || {})) + '</w:p>';
+    }).join('');
+  }
+  /* '**굵게**' 표기를 굵은 런으로 — AI 글의 강조 표시를 살린다 */
+  function richRuns(text, o) {
+    var t = String(text === null || text === undefined ? '' : text);
+    if (typeof text === 'object' && text) {
+      var ti = text.title || text.label || '';
+      var bo = text.body || text.text || text.desc || '';
+      return (ti ? run(ti + (bo ? ' — ' : ''), Object.assign({}, o, { bold: true, color: INK })) : '') + richRuns(bo, o);
+    }
+    var parts = t.split(/\*\*([^*]+)\*\*/);
+    return parts.map(function (piece, i) {
+      if (!piece) return '';
+      return run(piece, i % 2 ? Object.assign({}, o, { bold: true, color: INK }) : o);
+    }).join('');
+  }
+  function richPara(text, o) {
+    o = o || {};
+    var ppr = '<w:pPr>' + (o.style ? '<w:pStyle w:val="' + o.style + '"/>' : '') + (o.keepNext ? '<w:keepNext/>' : '') +
+      '<w:spacing w:before="' + Math.round((o.before || 0) * 20) + '" w:after="' + Math.round((o.after === undefined ? 6 : o.after) * 20) + '" w:line="' + Math.round((o.line || 1.5) * 240) + '" w:lineRule="auto"/>' +
+      (o.align ? '<w:jc w:val="' + jcOf(o.align) + '"/>' : '') + '</w:pPr>';
+    return '<w:p>' + ppr + richRuns(text, o) + '</w:p>';
+  }
+  function boxTable(inner, fill, barColor) {
+    return '<w:tbl><w:tblPr><w:tblW w:w="9638" w:type="dxa"/>' +
+      '<w:tblBorders><w:top w:val="nil"/><w:left w:val="single" w:sz="24" w:space="0" w:color="' + hex(barColor || ACCENT) + '"/>' +
+      '<w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders>' +
+      '<w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="9638"/></w:tblGrid>' +
+      '<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w="9638" w:type="dxa"/>' +
+      '<w:shd w:val="clear" w:color="auto" w:fill="' + hex(fill || ACCENT_SOFT) + '"/>' +
+      '<w:tcMar><w:top w:w="160" w:type="dxa"/><w:left w:w="240" w:type="dxa"/><w:bottom w:w="160" w:type="dxa"/><w:right w:w="200" w:type="dxa"/></w:tcMar>' +
+      '</w:tcPr>' + inner + '</w:tc></w:tr></w:tbl>' +
+      '<w:p><w:pPr><w:spacing w:before="0" w:after="60"/></w:pPr></w:p>';
+  }
+  var TONES = { info: ['EEF2FE', ACCENT], good: ['ECFDF3', '16A34A'], warn: ['FFF7E6', 'D97706'], bad: ['FEF2F2', 'DC2626'], note: ['F5F7FB', '64748B'] };
+  var TABLE_NO = 0, FIG_NO = 0;
+  /** 섹션 안의 블록 하나 — p · h · bullets · numbered · table · callout · quote · chart · kv */
+  function blockXml(bl) {
+    if (bl === null || bl === undefined) return '';
+    if (typeof bl === 'string') return richPara(bl, { size: 10.5, color: '334155', after: 6, line: 1.55 });
+    var type = String(bl.type || (bl.items ? 'bullets' : bl.rows ? 'table' : 'p')).toLowerCase();
+    if (type === 'p' || type === 'paragraph' || type === 'text') return richPara(bl.text || '', { size: 10.5, color: '334155', after: 6, line: 1.55 });
+    if (type === 'h' || type === 'h3' || type === 'subheading' || type === 'heading') {
+      return para(bl.text || '', { style: 'Heading2', size: 12, bold: true, color: INK, before: 240, after: 100, keepNext: true });
+    }
+    if (type === 'bullets' || type === 'list' || type === 'ul') {
+      return (bl.items || []).map(function (t) {
+        return '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' +
+          '<w:spacing w:before="0" w:after="60" w:line="300" w:lineRule="auto"/></w:pPr>' + richRuns(t, { size: 10.5, color: '334155' }) + '</w:p>';
+      }).join('');
+    }
+    if (type === 'numbered' || type === 'ol' || type === 'steps') return numbered(bl.items || []);
+    if (type === 'table') {
+      var cols = bl.cols || bl.columns || (bl.rows || [])[0] || [];
+      var body = bl.cols || bl.columns ? (bl.rows || []) : (bl.rows || []).slice(1);
+      if (!cols.length && !body.length) return '';
+      TABLE_NO += 1;
+      var out = para('표 ' + TABLE_NO + '. ' + (bl.caption || bl.title || ''), { size: 8.5, bold: true, color: MUTED, before: 160, after: 60, keepNext: true });
+      var n = Math.max(cols.length, Math.max.apply(null, body.map(function (r) { return r.length; }).concat([0])));
+      out += table([cols].concat(body).map(function (r) { var x = r.slice(); while (x.length < n) x.push(''); return x.map(function (v) { return v === null || v === undefined ? '' : String(v); }); }), {
+        width: 9638, size: n >= 6 ? 8.5 : 9.5, headSize: n >= 6 ? 8.5 : 9, weights: bl.weights, aligns: bl.aligns, zebra: true, header: true
+      });
+      if (bl.note || bl.source) out += para([bl.note, bl.source ? '출처: ' + bl.source : ''].filter(Boolean).join('  ·  '), { size: 8, color: MUTED, after: 120 });
+      return out;
+    }
+    if (type === 'callout' || type === 'box' || type === 'tip' || type === 'warning') {
+      var tone = TONES[bl.tone] || (type === 'warning' ? TONES.warn : TONES.info);
+      var inner = (bl.title ? para(bl.title, { size: 10, bold: true, color: tone[1], after: 60 }) : '') +
+        richPara(bl.text || '', { size: 10, color: '1F2937', after: 0, line: 1.45 }) +
+        (bl.items || []).map(function (t) { return richPara('· ' + (typeof t === 'string' ? t : (t.title ? t.title + ' — ' : '') + (t.body || t.text || '')), { size: 9.5, color: '1F2937', after: 0, line: 1.4 }); }).join('');
+      return boxTable(inner, tone[0], tone[1]);
+    }
+    if (type === 'quote') {
+      return boxTable(richPara('“' + (bl.text || '') + '”', { size: 11, color: INK, italic: true, after: 2, line: 1.45 }) +
+        (bl.by || bl.source ? para('— ' + (bl.by || bl.source), { size: 8.5, color: MUTED, after: 0, align: 'right' }) : ''), 'F8FAFC', '94A3B8');
+    }
+    if (type === 'kv' || type === 'facts') {
+      var kv = (bl.rows || bl.items || []).map(function (r) { return Array.isArray(r) ? r : [r.label || r.key || '', r.value || '']; });
+      return table(kv, { width: 9638, header: false, weights: [2.4, 7.2], aligns: ['left', 'left'], size: 9.5, zebra: true, boldFirst: true });
+    }
+    if (type === 'chart') return chartBlock(Object.assign({}, bl, { type: bl.chartType || bl.kind || 'col' }));
+    return richPara(bl.text || '', { size: 10.5, color: '334155' });
+  }
+  function chartBlock(bl) {
+    {
+      if (!(bl.cats && bl.cats.length && bl.series && bl.series.length)) return '';
+      FIG_NO += 1;
+      return addChart(bl) + para('그림 ' + FIG_NO + '. ' + (bl.title || '') + (bl.source ? '  ·  출처: ' + bl.source : ''), { size: 8.5, color: MUTED, after: 160, align: 'center' });
+    }
   }
 
   /* 본문 폭(9638 dxa) 안에 들어가는 사진 — dxa 1 = 635 EMU */
@@ -297,7 +412,7 @@
       b.push(para([{ text: '목차', bold: true, color: INK, size: 15 }], { before: 0, after: 60 }));
       b.push(para('CONTENTS', { size: 8, bold: true, color: ACCENT, spacing: 40, after: 100 }));
       var tocRows = (report.sections || []).map(function (sec, i) {
-        return [String(i + 1).padStart(2, '0'), sec.heading || '', sec.takeaway || ''];
+        return [String(i + 1).padStart(2, '0'), sec.heading || '', sec.takeaway || C.truncate(sec.lead || '', 60)];
       });
       b.push(table([['No', '소제목', '다루는 내용']].concat(tocRows), {
         width: 9638, size: 9, weights: [0.7, 3.4, 5.9], aligns: ['center', 'left', 'left'], zebra: true, header: true
@@ -318,7 +433,7 @@
         '<w:shd w:val="clear" w:color="auto" w:fill="' + ACCENT_SOFT + '"/>' +
         '<w:tcMar><w:top w:w="220" w:type="dxa"/><w:left w:w="260" w:type="dxa"/><w:bottom w:w="220" w:type="dxa"/><w:right w:w="220" w:type="dxa"/></w:tcMar>' +
         '<w:vAlign w:val="center"/></w:tcPr>' +
-        para(report.lead, { size: 10.5, color: '1F2937', after: 0, line: 1.45 }) +
+        richPara(report.lead, { size: 10.5, color: '1F2937', after: 0, line: 1.45 }) +
         '</w:tc></w:tr></w:tbl>' +
         '<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
     }
@@ -353,12 +468,18 @@
       b.push(para([
         { text: String(idx + 1) + '  ', bold: true, color: ACCENT, size: 14 },
         { text: sec.heading || '', bold: true, color: INK, size: 14 }
-      ], { before: 320, after: 100, border: true, borderColor: LINE, keepNext: true }));
-      if (sec.lead) b.push(para(sec.lead, { size: 10.5, color: '334155', after: 110, line: 1.5 }));
-      (sec.bullets || []).forEach(function (t) { b.push(bullet(t, { color: '334155' })); });
+      ], { style: 'Heading1', before: 320, after: 100, border: true, borderColor: LINE, keepNext: true }));
+      if (sec.lead) b.push(richPara(sec.lead, { size: 10.5, color: '334155', after: 5.5, line: 1.55 }));
+      (sec.paragraphs || []).forEach(function (t) { b.push(blockXml(t)); });
+      (sec.bullets || []).forEach(function (t) {
+        b.push('<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' +
+          '<w:spacing w:before="0" w:after="60" w:line="288" w:lineRule="auto"/></w:pPr>' + richRuns(t, { size: 10, color: '334155' }) + '</w:p>');
+      });
+      (sec.blocks || []).forEach(function (bl) { b.push(blockXml(bl)); });
+      if (sec.chart && sec.chart.cats && sec.chart.cats.length) b.push(chartBlock(sec.chart));
       if (sec.table && sec.table.rows && sec.table.rows.length) {
-        tableNo += 1;
-        b.push(para('표 ' + tableNo + '. ' + C.truncate(sec.heading || '', 40), { size: 8, bold: true, color: MUTED, before: 120, after: 60, keepNext: true }));
+        tableNo += 1; TABLE_NO += 1;
+        b.push(para('표 ' + TABLE_NO + '. ' + C.truncate(sec.heading || '', 40), { size: 8, bold: true, color: MUTED, before: 120, after: 60, keepNext: true }));
         b.push(table([sec.table.cols].concat(sec.table.rows), {
           width: 9638, size: sec.table.size || 9,
           weights: sec.table.weights, aligns: sec.table.aligns, zebra: true, header: true
@@ -373,7 +494,7 @@
         { text: report.chart.title || '그래프', bold: true, color: INK, size: 14 }],
         { before: 320, after: 100, border: true, borderColor: LINE, keepNext: true }));
       if (report.chart.note) b.push(para(report.chart.note, { size: 10, color: '334155', after: 100, line: 1.45 }));
-      b.push(chartParagraph('rId7', 0));
+      b.push(addChart(report.chart));
       b.push(para('차트는 원본 수치와 연결되어 있어, 값을 바꾸면 그래프도 함께 바뀝니다.', { size: 8, color: MUTED, after: 100 }));
     }
 
@@ -400,8 +521,8 @@
     }
 
     /* ----------------------------------------------------------- 결재란 */
-    b.push(para('결재', { size: 9, bold: true, color: ACCENT, spacing: 40, before: 320, after: 80, keepNext: true }));
-    b.push(table([
+    if (report.approval !== false) b.push(para('결재', { size: 9, bold: true, color: ACCENT, spacing: 40, before: 320, after: 80, keepNext: true }));
+    if (report.approval !== false) b.push(table([
       KIND.sign,
       ['（서명）', '（서명）', '（서명）'],
       ['　', '　', '　']
@@ -413,8 +534,14 @@
     /* ------------------------------------------------------- 출처·고지 */
     if (report.sources && report.sources.length) {
       b.push(para('데이터 출처', { size: 8.5, bold: true, color: MUTED, before: 240, after: 60 }));
-      report.sources.forEach(function (s) {
-        b.push(para('· ' + s, { size: 8, color: MUTED, after: 20 }));
+      report.sources.forEach(function (s, i) {
+        if (s && typeof s === 'object') {
+          var label = '[' + (i + 1) + '] ' + (s.title || s.url || '');
+          var meta = [s.publisher, s.date].filter(Boolean).join(', ');
+          b.push('<w:p><w:pPr><w:spacing w:before="0" w:after="40"/></w:pPr>' +
+            run(label + (meta ? ' — ' + meta + '  ' : '  '), { size: 8.5, color: '334155' }) +
+            (s.url ? hyperlink(s.url, s.url, { size: 8 }) : '') + '</w:p>');
+        } else b.push(para('· ' + s, { size: 8, color: MUTED, after: 20 }));
       });
     }
     b.push(para(report.footer || '이 문서는 문서 자동화 가 작성한 초안이며, 외부 발송 전 담당자의 검토를 거칩니다.', {
@@ -437,7 +564,7 @@
       return '<w:style w:type="paragraph"' + (o.default ? ' w:default="1"' : '') + ' w:styleId="' + id + '">' +
         '<w:name w:val="' + name + '"/><w:basedOn w:val="Normal"/><w:qFormat/>' +
         '<w:pPr><w:spacing w:before="' + (o.before || 0) + '" w:after="' + (o.after || 120) + '" w:line="' + (o.line || 264) + '" w:lineRule="auto"/>' +
-        (o.align ? '<w:jc w:val="' + jcOf(o.align) + '"/>' : '') + '</w:pPr>' +
+        (o.align ? '<w:jc w:val="' + jcOf(o.align) + '"/>' : '') + (o.outline !== undefined ? '<w:outlineLvl w:val="' + o.outline + '"/>' : '') + '</w:pPr>' +
         '<w:rPr><w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI" w:eastAsia="맑은 고딕"/>' +
         (o.bold ? '<w:b/>' : '') + (o.size ? '<w:sz w:val="' + o.size + '"/>' : '') +
         (o.color ? '<w:color w:val="' + hex(o.color) + '"/>' : '') + '</w:rPr></w:style>';
@@ -450,14 +577,23 @@
       '</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>' +
       style('Normal', 'Normal', { default: true, size: 20, color: INK }) +
       style('Title', 'Title', { size: 44, bold: true, color: INK, before: 0, after: 120 }) +
-      style('Heading1', 'heading 1', { size: 28, bold: true, color: INK, before: 280, after: 120 }) +
-      style('Heading2', 'heading 2', { size: 24, bold: true, color: '2C333A', before: 220, after: 100 }) +
+      style('Heading1', 'heading 1', { size: 28, bold: true, color: INK, before: 280, after: 120, outline: 0 }) +
+      style('Heading2', 'heading 2', { size: 24, bold: true, color: '2C333A', before: 220, after: 100, outline: 1 }) +
       '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/>' +
       '<w:tblPr><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>' +
       '<w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>' +
       '</w:styles>';
   }
 
+  /* 번호 목록마다 1부터 다시 시작 */
+  function numsXml() {
+    var out = '';
+    for (var i = 1; i <= NUM_LISTS; i++) {
+      out += '<w:num w:numId="' + (1 + i) + '"><w:abstractNumId w:val="1"/>' +
+        '<w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num>';
+    }
+    return out;
+  }
   function numberingXml() {
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
@@ -466,7 +602,13 @@
       '<w:pPr><w:ind w:left="360" w:hanging="200"/></w:pPr>' +
       '<w:rPr><w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI" w:eastAsia="맑은 고딕"/><w:color w:val="' + ACCENT + '"/></w:rPr></w:lvl>' +
       '</w:abstractNum>' +
+      '<w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="hybridMultilevel"/>' +
+      '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/>' +
+      '<w:pPr><w:ind w:left="400" w:hanging="300"/></w:pPr>' +
+      '<w:rPr><w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI" w:eastAsia="맑은 고딕"/><w:b/><w:color w:val="' + ACCENT + '"/></w:rPr></w:lvl>' +
+      '</w:abstractNum>' +
       '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>' +
+      numsXml() +
       '</w:numbering>';
   }
 
@@ -534,7 +676,7 @@
       '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>' +
       '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' +
       '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' +
-      (hasChart ? '<Override PartName="/word/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>' : '') +
+      CHARTS.map(function (c, i) { return '<Override PartName="/word/charts/chart' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>'; }).join('') +
       '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>' +
       '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>' +
       '</Types>';
@@ -553,9 +695,11 @@
     var imgRels = (images || []).map(function (img, i) {
       return '<Relationship Id="rId' + (6 + i) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image' + (i + 1) + '.' + (img.ext || 'jpg') + '"/>';
     }).join('');
-    var chartRel = hasChart
-      ? '<Relationship Id="rId7" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/>'
-      : '';
+    var chartRel = CHARTS.map(function (c, i) {
+      return '<Relationship Id="rIdC' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart' + (i + 1) + '.xml"/>';
+    }).join('') + LINKS.map(function (u, i) {
+      return '<Relationship Id="rIdL' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="' + esc(u) + '" TargetMode="External"/>';
+    }).join('');
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
@@ -569,12 +713,14 @@
 
   function build(report) {
     report = report || {};
+    resetParts(); TABLE_NO = 0; FIG_NO = 0;
     var images = (report.images || []).slice(0, 6);
-    var hasChart = !!(report.chart && report.chart.cats && report.chart.cats.length);
+    var doc = documentXml(report);           /* 차트·링크·번호목록이 여기서 모인다 */
+    var hasChart = CHARTS.length > 0;
     var files = [
       { name: '[Content_Types].xml', data: contentTypes(images, hasChart) },
       { name: '_rels/.rels', data: rootRels() },
-      { name: 'word/document.xml', data: documentXml(report) },
+      { name: 'word/document.xml', data: doc },
       { name: 'word/_rels/document.xml.rels', data: documentRels(images, hasChart) },
       { name: 'word/styles.xml', data: stylesXml() },
       { name: 'word/numbering.xml', data: numberingXml() },
@@ -586,14 +732,16 @@
     images.forEach(function (img, i) {
       files.push({ name: 'word/media/image' + (i + 1) + '.' + (img.ext || 'jpg'), data: img.bytes });
     });
-    if (hasChart && ATC.chartkit) {
-      var parts = ATC.chartkit.partsOf(report.chart, 1);
-      files.push({ name: 'word/charts/chart1.xml', data: parts.chartXml });
-      files.push({ name: 'word/charts/_rels/chart1.xml.rels', data: parts.rels });
-      files.push({ name: 'word/embeddings/Microsoft_Excel_Worksheet1.xlsx', data: parts.workbook });
+    if (ATC.chartkit) {
+      CHARTS.forEach(function (chart, i) {
+        var parts = ATC.chartkit.partsOf(chart, i + 1);
+        files.push({ name: 'word/charts/chart' + (i + 1) + '.xml', data: parts.chartXml });
+        files.push({ name: 'word/charts/_rels/chart' + (i + 1) + '.xml.rels', data: parts.rels });
+        files.push({ name: 'word/embeddings/Microsoft_Excel_Worksheet' + (i + 1) + '.xlsx', data: parts.workbook });
+      });
     }
     return ATC.zip.zip(files);
   }
 
   ATC.docx = { build: build, documentXml: documentXml, stylesXml: stylesXml };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

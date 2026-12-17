@@ -74,4 +74,4 @@
   }
 
   ATC.chartkit = { partsOf: partsOf, SHEET: SHEET };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

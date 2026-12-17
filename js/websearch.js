@@ -746,4 +746,4 @@
       return Object.keys(seen).length;
     }
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -272,4 +272,4 @@
     monthKey: monthKey,
     debounce: debounce
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

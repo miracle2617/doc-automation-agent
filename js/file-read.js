@@ -544,4 +544,4 @@
     looksBinary: looksBinary,
     toBytes: toBytes
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

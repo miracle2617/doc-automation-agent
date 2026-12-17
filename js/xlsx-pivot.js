@@ -394,4 +394,4 @@
     colLetter: colLetter,
     fnLabel: fnLabel
   };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);
