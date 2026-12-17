@@ -704,16 +704,18 @@
         if (data.stats && data.stats.length) out.stats = out.stats.concat(data.stats);
       }
       var count = r.ok ? (items.length + figs.length + ((data.stats || []).length)) : 0;
+      /* DuckDuckGo 는 덤으로 시도하는 경로 — 비어 있거나 실패해도 문서에는 영향이 없다 */
+      var soft = r.job.id === 'ddg';
       out.providers.push({
         id: r.job.id,
         label: r.job.label,
         ok: r.ok,
         count: count,
         ms: r.ms,
-        error: r.ok ? '' : r.error,
-        status: !r.ok ? 'fail' : count ? 'ok' : 'empty'
+        error: r.ok || soft ? '' : r.error,
+        status: !r.ok ? (soft ? 'empty' : 'fail') : count ? 'ok' : 'empty'
       });
-      if (!r.ok) out.errors.push(r.job.label + ': ' + r.error);
+      if (!r.ok && !soft) out.errors.push(r.job.label + ': ' + r.error);
     });
 
     out.items = mergeItems(itemLists).slice(0, 18);

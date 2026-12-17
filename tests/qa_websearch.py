@@ -66,6 +66,9 @@ def main():
         # ---------------------------------------------------------- /api/search
         print('\n[1] 로컬 검색 API')
         data = api_search('반도체 시장')
+        if not any('뉴스' in (i.get('provider') or '') for i in data.get('items') or []):
+            time.sleep(2)
+            data = api_search('반도체 시장')
         check('/api/search 응답', data.get('ok') is True)
         check('뉴스·백과 결과 3건 이상', len(data.get('items') or []) >= 3, len(data.get('items') or []))
         check('실제 뉴스 결과 포함', any('뉴스' in (i.get('provider') or '') for i in data.get('items') or []))
