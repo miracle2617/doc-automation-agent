@@ -41,6 +41,10 @@
 - **개인정보**: 키는 이 브라우저(localStorage)에만 저장됩니다. 요청과 첨부 자료 내용은 고른 AI 제공자 API 로만 직접 전송되며,
   이 사이트에는 서버가 없습니다. 설정의 `키 지우기`로 언제든 지웁니다.
 
+![AI 엔진 실행 화면 — 단계·체크리스트·출처](docs/screenshots/10-ai-run.png)
+
+![AI 엔진이 만든 PPT 13장(PowerPoint 형식 렌더링)](docs/screenshots/11-ai-ppt-slides.png)
+
 ### AI 엔진이 만드는 문서
 - **엑셀**: 셀 단위로 설계한 워크북. 동적 배열(`FILTER` · `UNIQUE` · `SORTBY` · `XLOOKUP` · `LET` · `LAMBDA` · `TEXTJOIN` …)과
   재무·통계·날짜 함수까지 **251개 함수**를 앱 안의 수식 엔진(`js/formula.js`)이 직접 계산해 결과값을 함께 저장합니다.
