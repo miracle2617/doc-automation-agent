@@ -97,13 +97,25 @@
       if (sec.table && sec.table.rows && sec.table.rows.length) {
         out.push(slideBody('Data · ' + (sec.heading || ''), sec.takeaway || sec.heading,
           (sec.lead ? '<div class="s-lead" style="margin-top:1cqw">' + esc(C.truncate(sec.lead, 150)) + '</div>' : '') +
-          '<table class="s-tbl"><thead><tr>' + sec.table.cols.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>' +
-          sec.table.rows.slice(0, 9).map(function (r) {
-            return '<tr>' + r.map(function (cell, ci) {
-              var align = sec.table.aligns && sec.table.aligns[ci] === 'r' ? 'right' : 'left';
-              return '<td style="text-align:' + align + '">' + esc(cell) + '</td>';
-            }).join('') + '</tr>';
-          }).join('') + '</tbody></table>', report.footer, n, total));
+          (function () {
+            var w = sec.table.weights;
+            var cols = w && w.length
+              ? (function () {
+                var sum = w.reduce(function (a, b) { return a + b; }, 0) || 1;
+                return '<colgroup>' + w.map(function (x) {
+                  return '<col style="width:' + ((x / sum) * 100).toFixed(1) + '%">';
+                }).join('') + '</colgroup>';
+              })()
+              : '';
+            return '<table class="s-tbl"' + (cols ? ' style="table-layout:fixed"' : '') + '>' + cols +
+              '<thead><tr>' + sec.table.cols.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+              sec.table.rows.slice(0, 9).map(function (r) {
+                return '<tr>' + r.map(function (cell, ci) {
+                  var align = sec.table.aligns && sec.table.aligns[ci] === 'r' ? 'right' : 'left';
+                  return '<td style="text-align:' + align + '">' + esc(cell) + '</td>';
+                }).join('') + '</tr>';
+              }).join('') + '</tbody></table>';
+          })(), report.footer, n, total));
       }
       if (sec.bullets && sec.bullets.length && (!sec.table || !sec.table.rows.length)) {
         out.push(slideBody('Insight · ' + (sec.heading || ''), sec.takeaway || sec.heading,
