@@ -139,6 +139,9 @@
     var m3 = t.match(/^(.{2,60}?)\s*(?:만들어|작성해|작성|정리해|정리|뽑아|생성해|생성|써\s*줘|부탁)/);
     if (m3) {
       var head = m3[1].split(/[,·]/)[0];
+      /* '3학년 성적에서 총점 250점' → 숫자 기준 앞에서 끊는다 */
+      var cutAt = head.search(/(에서|에|의)\s*[가-힣A-Za-z\s]{0,10}\d/);
+      if (cutAt > 1) head = head.slice(0, cutAt);
       var cand2 = cleanTitle(head);
       cand2 = cand2.replace(/\s*(피벗|차트|그래프|대시보드|테이블|슬라이드|자료|문서|파일|엑셀|워드|ppt|피피티|표|시트)\s*$/gi, '').trim();
       cand2 = cleanTitle(cand2);
