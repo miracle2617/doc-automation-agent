@@ -27,6 +27,7 @@ PORT = int(os.environ.get('PORT', 8177))
 BASE = f'http://127.0.0.1:{PORT}/'
 PROMPT = '2026년 반도체 시장 동향과 주요 기업 비교 보고서 PPT와 워드로 만들어줘'
 PROMPT_XLSX = '2026년 반도체 시장 동향 조사해서 엑셀로 정리해줘'
+COMPARE_PROMPT = '2026년 반도체 시장 동향과 삼성전자 vs SK하이닉스 비교 보고서 PPT와 워드로 만들어줘'
 
 FAILS = []
 
@@ -147,6 +148,43 @@ def main():
             page.click('#resultTabs .rtab[data-tab="excel"]')
             page.wait_for_timeout(400)
             page.screenshot(path=os.path.join(OUT, 'ws-04-excel.png'), full_page=True)
+
+            # (2b) 두 대상 비교 — 대상별로 찾아 같은 지표로 짝짓기
+            print('\n[2b] 두 대상 비교 보고서')
+            page.fill('#prompt', COMPARE_PROMPT)
+            page.wait_for_timeout(300)
+            page.click('#go')
+            page.wait_for_function('() => !DOCAPI.state.busy && !!(DOCAPI.state.out.word && DOCAPI.state.out.ppt)',
+                                   timeout=90000)
+            page.wait_for_timeout(500)
+            cmp_info = page.evaluate('''() => { const w = DOCAPI.web() || {};
+              return { targets: (w.targets||[]).map(t => t.name + ':' + (t.figures||[]).length),
+                       rows: w.compare ? w.compare.rows.length : 0,
+                       metrics: w.compare ? w.compare.rows.map(r => r.metric + '=' + r.values.join('|')) : [],
+                       sections: (w.sections||[]).length,
+                       req: DOCAPI.state.reqs && DOCAPI.state.reqs.summary,
+                       missing: DOCAPI.state.reqs ? DOCAPI.state.reqs.items.filter(i => i.status === 'missing').map(i => i.label) : [] }; }''')
+            print('    비교:', cmp_info)
+            check('두 대상 분리', len(cmp_info['targets']) >= 2, cmp_info['targets'])
+            check('대상별 자료 수집', all(int(t.split(':')[1]) >= 2 for t in cmp_info['targets']), cmp_info['targets'])
+            check('같은 지표 비교표 1행 이상', cmp_info['rows'] >= 1, cmp_info['metrics'])
+            check('소제목별 본문 발췌 3건 이상', cmp_info['sections'] >= 3, cmp_info['sections'])
+            check('요청 누락 0건', not cmp_info['missing'], cmp_info['missing'])
+            headings = page.evaluate('() => DOCAPI.state.out.word.model.sections.map(s => s.heading)')
+            check('워드에 비교 장', any('비교' in h for h in headings), headings)
+            page.click('#resultTabs .rtab[data-tab="word"]')
+            page.wait_for_timeout(500)
+            page.screenshot(path=os.path.join(OUT, 'ws-07-compare.png'), full_page=True)
+            page.click('#resultTabs .rtab[data-tab="ppt"]')
+            page.wait_for_timeout(300)
+            page.screenshot(path=os.path.join(OUT, 'ws-08-compare-ppt.png'), full_page=True)
+            pdata = page.evaluate('() => DOCAPI.base64("ppt")')
+            if pdata:
+                path = os.path.join(OUT, 'compare.pptx')
+                with open(path, 'wb') as f:
+                    f.write(base64.b64decode(pdata['b64']))
+                files['compare'] = path
+                check('비교 PPT 생성', os.path.getsize(path) > 20000, f'{os.path.getsize(path)/1024:.1f} KB')
 
             # (3) 검색 결과 0건 — 수치를 지어내지 않고 안내만
             empty_ctx = b.new_context(viewport={'width': 1440, 'height': 1000})

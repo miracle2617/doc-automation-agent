@@ -10,6 +10,10 @@
   F. 회의록 / 기안서 / 제안서                       → docx 3종
   G. 디자인 60팩 중 8팩 PPT                         → pptx 8개
   H. 성적 xlsx 첨부 + 자료 요약                     → xlsx (요약·집계·차트)
+  I. 재무 함수(PMT·NPV·IRR) 요청                     → xlsx (상환 스케줄·투자안)
+  J. 인사 CSV + 어려운 함수 총동원                   → xlsx (다중조건·조회·날짜·통계·텍스트·논리)
+  K. 웹 조사 + 두 기업 비교 보고서                   → pptx · docx · xlsx (비교표)
+  L. 복합 다중 지시(목차·톤·조건·차트·서식·함수)     → pptx · docx · xlsx
 """
 import base64
 import glob
@@ -27,6 +31,15 @@ PORT = int(os.environ.get('PORT', 8133))
 
 JUDGE_PROMPT = '업무 고과 평가에서 70점 이상은 합격, 70점 미만은 불합격으로 직원 평가 엑셀 파일 만들어줘'
 PIVOT_PROMPT = '지점별·월별 매출 피벗 분석 대시보드 만들어줘'
+FINANCE_PROMPT = '대출 상환 스케줄과 투자안 NPV·IRR·PMT·FV·PV·NPER 까지 들어간 재무 분석 엑셀 만들어줘'
+FUNCS_PROMPT = ('인사 근태 자료로 부서별 다중 조건 집계(SUMIFS·COUNTIFS·AVERAGEIFS·MAXIFS·MINIFS), '
+                '사번 조회(VLOOKUP·INDEX/MATCH·XLOOKUP), 근속일수와 영업일(DATEDIF·NETWORKDAYS·EDATE·EOMONTH), '
+                '연봉 표준편차와 백분위(STDEV.S·PERCENTILE.INC·MEDIAN·RANK.EQ), 사번 분리(LEFT·MID·TEXTJOIN), '
+                '등급 판정(IFS·SWITCH)까지 들어간 엑셀 만들어줘')
+COMPARE_PROMPT = '2026년 반도체 시장 동향과 삼성전자 vs SK하이닉스 비교 보고서 PPT와 워드, 엑셀로 만들어줘'
+COMPLEX_PROMPT = ('업무 고과 평가에서 70점 이상은 합격, 70점 미만은 불합격으로 정리하되 직원별 점수 분포와 부서별 비교 차트, '
+                  '합격 판정 색깔 강조, 상태 드롭다운, 근속일수(DATEDIF)·영업일(NETWORKDAYS), 표준편차(STDEV.S)까지 넣고 '
+                  '목차: 개요, 평가 기준, 판정 결과, 부서별 비교, 후속 조치 로 구성해서 임원 보고용 PPT와 워드, 엑셀을 만들어줘')
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -43,6 +56,9 @@ def serve():
     return httpd
 
 
+MISMATCH = []
+
+
 def save(page, prefix):
     written = []
     for key, ext in (('excel', 'xlsx'), ('word', 'docx'), ('ppt', 'pptx')):
@@ -53,6 +69,13 @@ def save(page, prefix):
         with open(path, 'wb') as f:
             f.write(base64.b64decode(data['b64']))
         written.append((os.path.basename(path), data['size']))
+        if key == 'ppt':
+            # 미리보기 장수와 실제 .pptx 장수가 같아야 한다
+            from pptx import Presentation
+            real = len(Presentation(path).slides)
+            prev = page.evaluate('() => ATC.preview.deck(DOCAPI.state.out.ppt.model, DOCAPI.state.out.ppt.pack).count')
+            if real != prev:
+                MISMATCH.append(f'{prefix}: 미리보기 {prev}장 ≠ 파일 {real}장')
     return written
 
 
@@ -71,11 +94,17 @@ def run(page, prompt, targets=None):
     if targets:
         page.evaluate('(t) => DOCAPI.setTargets(t)', targets)
     page.evaluate('() => DOCAPI.generate()')
-    page.wait_for_timeout(400)
+    page.wait_for_function('() => !DOCAPI.state.busy', timeout=120000)
+    page.wait_for_timeout(250)
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    for old in glob.glob(os.path.join(OUT, '*.xlsx')) + glob.glob(os.path.join(OUT, '*.docx')) + glob.glob(os.path.join(OUT, '*.pptx')):
+        try:
+            os.remove(old)     # 지난 실행의 파일로 검증하지 않도록 비운다
+        except OSError:
+            pass
     serve()
     from playwright.sync_api import sync_playwright
     errors = []
@@ -149,8 +178,12 @@ def main():
         for pid in picked:
             page.evaluate('(id) => DOCAPI.setPack(id)', pid)
             page.evaluate('() => DOCAPI.generate()')
-            page.wait_for_timeout(250)
+            page.wait_for_function('() => !DOCAPI.state.busy', timeout=120000)
+            page.wait_for_timeout(200)
             data = page.evaluate('() => DOCAPI.base64("ppt")')
+            if not data:
+                print('  pack skip (no ppt):', pid)
+                continue
             path = os.path.join(OUT, f'G-pack-{pid}.pptx')
             with open(path, 'wb') as f:
                 f.write(base64.b64decode(data['b64']))
@@ -164,15 +197,45 @@ def main():
         total += save(page, 'H-data')
         print('H', page.evaluate('() => ({mode: DOCAPI.state.out.excel && DOCAPI.state.out.excel.mode, sheets: DOCAPI.state.out.excel.model.sheets.map(s=>s.name)})'))
 
+        # I. 재무 함수 — 대출 상환·투자안
+        reset(page)
+        run(page, FINANCE_PROMPT, {'ppt': False, 'word': False, 'excel': True})
+        total += save(page, 'I-finance')
+        print('I', page.evaluate('() => ({sheets: DOCAPI.state.out.excel.model.sheets.map(s=>s.name), fns: DOCAPI.functions()})'))
+
+        # J. 인사 CSV + 어려운 함수 총동원
+        reset(page)
+        attach(page, os.path.join(FIX, '인사_근태_2026.csv'))
+        run(page, FUNCS_PROMPT, {'ppt': False, 'word': False, 'excel': True})
+        total += save(page, 'J-funcs')
+        print('J', page.evaluate('() => ({sheets: DOCAPI.state.out.excel.model.sheets.map(s=>s.name), fns: DOCAPI.functions().length, req: DOCAPI.state.reqs && DOCAPI.state.reqs.summary})'))
+
+        # K. 웹 조사 + 두 기업 비교
+        reset(page)
+        run(page, COMPARE_PROMPT, {'ppt': True, 'word': True, 'excel': True})
+        page.wait_for_timeout(1200)
+        total += save(page, 'K-compare')
+        print('K', page.evaluate('() => ({web: DOCAPI.state.webResult && {items: (DOCAPI.state.webResult.items||[]).length, secs: (DOCAPI.state.webResult.sections||[]).length, cmp: DOCAPI.state.webResult.compare && DOCAPI.state.webResult.compare.rows.length}, req: DOCAPI.state.reqs && DOCAPI.state.reqs.summary, slides: DOCAPI.state.out.ppt && DOCAPI.state.out.ppt.model.sections.length})'))
+
+        # L. 복합 다중 지시 — 목차·톤·조건·차트·서식·함수
+        reset(page)
+        attach(page, os.path.join(FIX, '고과평가_2026.csv'))
+        run(page, COMPLEX_PROMPT, {'ppt': True, 'word': True, 'excel': True})
+        total += save(page, 'L-complex')
+        print('L', page.evaluate('() => ({req: DOCAPI.state.reqs && DOCAPI.state.reqs.summary, missing: DOCAPI.state.reqs && DOCAPI.state.reqs.items.filter(i=>i.status==="missing").map(i=>i.label), sheets: DOCAPI.state.out.excel.model.sheets.map(s=>s.name), slides: DOCAPI.state.out.ppt.model.sections.length})'))
+
         b.close()
 
     print('\nfiles:', len(total))
     for name, size in total:
         print('  ', name, size)
+    print('미리보기·파일 장수 불일치:', len(MISMATCH))
+    for m in MISMATCH:
+        print('  -', m)
     print('console errors:', len(errors))
     for e in errors[:10]:
         print('  ', e)
-    return 1 if errors else 0
+    return 1 if errors or MISMATCH else 0
 
 
 if __name__ == '__main__':
