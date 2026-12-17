@@ -469,7 +469,7 @@
     /* 비중 상위 5곳 도넛 — 대시보드 보조 차트 */
     var top5 = pv.groups.slice(0, 5);
     book.charts.push({
-      sheetIndex: 3, type: 'doughnut', title: '상위 5곳 비중',
+      sheetIndex: 3, type: 'pie', title: '상위 5곳 비중',
       catCol: 'D', cats: top5.map(function (g) { return g.key; }),
       series: [{ name: '비중', col: 'E', values: top5.map(function (g) { return Math.round((pv.fn === 'average' ? g.avg : g.sum) * 10) / 10; }) }],
       firstRow: dashRow + 2, lastRow: dashRow + 1 + top5.length, dataLabels: true, legend: 'right'
@@ -631,6 +631,45 @@
         series: [{ name: keyNum.header, col: 'B', values: groups.slice(0, 8).map(function (g) { return Math.round(g.sum * 100) / 100; }) }],
         firstRow: 6, lastRow: 5 + Math.min(8, groups.length), dataLabels: true, legend: 'none'
       });
+    }
+
+    /* 시간 축이 있으면 추이 차트(선·영역)를 한 장 더 만든다 */
+    var timeCol = prof.catCols.filter(function (c) { return /월|분기|일자|날짜|연도|년/.test(c.header); })[0];
+    if (timeCol && keyNum) {
+      var trend = AN.groupBy(prof, timeCol, keyNum, 'sum').slice().sort(function (a, b) {
+        return String(a.key) < String(b.key) ? -1 : String(a.key) > String(b.key) ? 1 : 0;
+      });
+      if (trend.length >= 2) {
+        var tIdx = book.sheets.length;
+        book.sheets.push({
+          name: '추이',
+          blocks: [
+            { t: 'title', text: timeCol.header + '별 ' + keyNum.header + ' 추이' },
+            { t: 'sub', text: '원본 표를 기간 순서로 묶었습니다. 선·영역 차트 두 가지로 같은 값을 봅니다.' },
+            { t: 'space', h: 1 },
+            {
+              t: 'grid', mark: 'trend',
+              rows: [[timeCol.header, keyNum.header + ' 합계']].concat(trend.map(function (g) {
+                return [g.key, Math.round(g.sum * 100) / 100];
+              })), headerRows: 1
+            },
+            { t: 'space', h: 1 },
+            { t: 'note', text: '이 표를 고치면 위 차트가 함께 바뀝니다.' }
+          ]
+        });
+        book.charts.push({
+          sheetIndex: tIdx, type: 'line', title: timeCol.header + '별 ' + keyNum.header + ' (선)',
+          catCol: 'A', cats: trend.map(function (g) { return g.key; }),
+          series: [{ name: keyNum.header, col: 'B', values: trend.map(function (g) { return Math.round(g.sum * 100) / 100; }) }],
+          firstRow: 5, lastRow: 4 + trend.length, legend: 'none', dataLabels: true
+        });
+        book.charts.push({
+          sheetIndex: tIdx, type: 'area', title: timeCol.header + '별 ' + keyNum.header + ' (영역)',
+          catCol: 'A', cats: trend.map(function (g) { return g.key; }),
+          series: [{ name: keyNum.header, col: 'B', values: trend.map(function (g) { return Math.round(g.sum * 100) / 100; }) }],
+          firstRow: 5, lastRow: 4 + trend.length, legend: 'none'
+        });
+      }
     }
 
     /* 항목별 집계 시트에 차트 (합계 막대) */
