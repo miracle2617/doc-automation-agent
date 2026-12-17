@@ -1,0 +1,116 @@
+# 문서 자동화 · PPT · 워드 · 엑셀
+
+한 줄 요청과 자료 파일로 **편집 가능한** PowerPoint · Word · Excel 문서를 만드는 웹앱입니다.
+서버 없이 브라우저에서 바로 만들고 내려받습니다.
+
+- 라이브: https://miracle2617.github.io/doc-automation-agent/
+- 저장소: https://github.com/miracle2617/doc-automation-agent
+
+## 3단계 사용법
+
+1. **무엇을 만들까요** — 하고 싶은 일을 한두 문장으로 적습니다.
+   예) `업무 고과 평가에서 70점 이상은 합격, 70점 미만은 불합격으로 엑셀 파일 만들어줘`
+2. **자료가 있으면 올려 주세요** (선택) — 엑셀·CSV·PDF·워드·PPT·사진.
+   올린 자료의 숫자만 씁니다. 없는 값은 만들지 않습니다.
+3. **만들 문서를 고르세요** — PPT · 워드 · 엑셀. PPT 는 디자인 60종에서 고릅니다.
+
+`문서 만들기`를 누르면 오른쪽에 슬라이드·페이지·시트가 그대로 미리 보이고, `내려받기`로 .pptx / .docx / .xlsx 를 받습니다.
+
+## 만들 수 있는 것
+
+### 엑셀 — 수식이 살아 있는 워크북
+- 조건 판정: 점수 열을 그대로 두고 `=IF(C5>=70,"합격","불합격")` 열을 더합니다. 점수를 고치면 판정이 다시 계산됩니다.
+- 집계: `=COUNTIF` · `=AVERAGE` · `=AVERAGEIF` · `=MAX` · `=MIN` · `=RANK.EQ` · `=COUNTA`, 합격률·비중까지.
+- **네이티브 피벗 테이블**(`refreshOnLoad="1"`) — 엑셀에서 열면 원본 기준으로 스스로 새로 고칩니다.
+- 대시보드: KPI 카드(`=SUM` · `=INDEX/MATCH`) + 셀 범위와 연결된 **네이티브 차트**(막대·세로막대·선·영역·파이·도넛).
+- 조건부 서식(합격 초록 / 불합격 빨강, 데이터 막대), 데이터 유효성(점수 0~100, 상태 드롭다운).
+- 자료만 있고 조건이 없으면 `요약 · 항목별 집계 · 원본` 워크북을 만듭니다.
+
+### 워드 — 보고서 · 기안서 · 제안서 · 회의록
+- 문서 종류에 따라 표지 정보표·요약·목차·본문·표·실행 항목·결재란이 달라집니다.
+- 머리글·바닥글 페이지 번호, 네이티브 표, 필요하면 **네이티브 차트**(임베디드 워크북 포함).
+- 한국 기업 실무 문체: 행동 주체·기한·수치 중심. "결론적으로 · 종합하면 · 살펴보겠습니다" 같은 상투어를 쓰지 않습니다.
+
+### PPT — 디자인 60종 · 네이티브 표와 차트
+- [epoko77-ai/design-diversity](https://github.com/epoko77-ai/design-diversity) `catalog.json` 의 **PPT 60팩 전체**를 내장했습니다
+  (카테고리 9종 · 검색 · 색상 스와치 · 표지 썸네일). 고른 팩의 바탕·강조색·서체·표 스타일이
+  **미리보기와 .pptx 에 똑같이** 적용됩니다.
+- 구성: 표지 → 목차 → 요약(KPI) → 본문(표·차트) → 마무리. 내용에 따라 장 수가 달라집니다.
+- 표는 `a:tbl`, 차트는 DrawingML 차트 + 임베디드 워크북 — PowerPoint 에서 바로 고칠 수 있습니다.
+
+### 파일 첨부
+`.xlsx .xlsm .csv .tsv(EUC-KR/CP949 자동 판별) .docx .pptx .pdf(글자 레이어) .txt .md .json` + 사진(`.png .jpg .webp .gif .bmp`).
+- 표 파일 + 조건 → 원본 열·행을 그대로 두고 판정 열만 더합니다.
+- 문서(PDF·DOCX·PPTX) + "PPT로 정리" → 문서의 실제 소제목·문장·수치·표로 슬라이드를 만듭니다.
+- 확장자가 틀려도 파일 내용으로 다시 판별하고, 스캔 이미지 PDF 는 꾸며내지 않고 안내합니다.
+
+## 구조
+
+```
+index.html · css/ · js/        GitHub Pages 정적 앱 (의존성 0, CDN 0)
+  js/pptx.js docx.js xlsx*.js   OOXML 생성기 (표·차트·피벗·조건부서식)
+  js/chartkit.js                PPT·Word 공통 네이티브 차트 파트
+  js/design-packs.js            60팩 토큰 (MIT 명세)
+  js/ingest.js                  파일 읽기 (xlsx·csv·pdf·docx·pptx·사진)
+  js/prompt.js                  한 줄 요청 해석 (대상·판정 규칙·피벗 축)
+  js/analyze.js                 숫자 계산 (통계·판정·그룹 집계)
+  js/compose.js                 문서 모델 (문장·목차·KPI)
+  js/sheet.js                   엑셀 모델 (수식·피벗·차트·서식)
+  js/preview.js · js/app.js     화면
+python/                         CLI · 로컬 서버 · Python 엔진
+  doc_engine.py                 같은 규칙의 Python 구현 (openpyxl·python-docx·python-pptx)
+  app.py                        make / serve / packs
+c_engine/                       C99 집계 엔진 (UTF-8·CSV·통계·판정·석차·CRC32)
+tests/                          QA (XSD · 교차 열기 · 화면 · 내려받기)
+```
+
+## 실행
+
+```bash
+# 웹앱 (파일을 열어도 되고, 로컬 서버로 열어도 됩니다)
+python3 python/app.py serve --port 8080
+
+# 문서 생성 (CLI)
+python3 python/app.py make \
+  --prompt "업무 고과 평가에서 70점 이상은 합격, 70점 미만은 불합격" \
+  --file tests/fixtures/고과평가_2026.csv --out out/
+
+# C 엔진 (gcc/clang 필요)
+cd c_engine && make && make test
+```
+
+## 검증
+
+```bash
+python3 tests/export_docs.py     # 브라우저에서 8개 시나리오 → 20개 파일
+python3 tests/qa_ooxml.py        # ZIP 무결성 + ISO/IEC 29500 XSD + OPC 정합성
+python3 tests/qa_open.py         # openpyxl · python-docx · python-pptx 교차 열기 + 문체
+python3 tests/qa_ui.py           # 화면 1440 / 390 — 콘솔 오류 0 · 가로 스크롤 0
+python3 tests/qa_python.py       # Python 엔진 시나리오
+```
+
+최근 결과 (2026-12-17)
+| 점검 | 결과 |
+|---|---|
+| ISO/IEC 29500 XSD · ZIP · OPC | 20개 파일 **위반 0** |
+| 교차 열기 (openpyxl·python-docx·python-pptx) | **실패 0**, 상투어 **0** |
+| 화면 (1440 / 390) | 콘솔 오류 **0**, 가로 스크롤 **0** |
+| Python 엔진 | 9개 파일 위반 **0** |
+
+브라우저 테스트는 `playwright` 가 필요합니다. 이 환경에서 Chromium 이 `libnspr4` 를 찾지 못하면
+`LD_LIBRARY_PATH=/workspace/.libs/usr/lib/x86_64-linux-gnu` 를 붙여 실행하세요.
+
+## 제한
+
+- 숫자는 올린 자료와 요청에 적힌 값만 씁니다. 자료가 없으면 수치를 만들지 않고 입력 항목으로 남깁니다.
+- 스캔 이미지 PDF(글자 레이어 없음)는 읽지 않고 안내합니다. 사진으로 올리면 문서에 삽입됩니다.
+- 네이티브 피벗·차트는 OOXML 규격으로 직접 만듭니다. 이 환경에 MS Office 가 없어 XSD·openpyxl·
+  python-pptx 교차 열기로 검증했으며, 실제 Excel 에서 열 때 피벗은 자동 새로 고침됩니다.
+- PPT 서체는 임베드하지 않습니다. 팩이 지정한 서체가 없으면 설치된 근사 서체로 매핑합니다.
+
+## 라이선스
+
+- 앱 코드: MIT
+- PPT 디자인 명세·토큰: [epoko77-ai/design-diversity](https://github.com/epoko77-ai/design-diversity) (MIT).
+  원자산·상표는 각 출처 라이선스를 따릅니다.
+- OOXML 스키마: ISO/IEC 29500 (검증용, `tests/ooxml-schema`).

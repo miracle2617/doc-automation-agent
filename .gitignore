@@ -1,0 +1,5 @@
+tests/out/
+tests/__pycache__/
+__pycache__/
+out/
+*.pyc

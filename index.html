@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src https://api.openai.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta name="description" content="문서 자동화 — 한 줄 요청과 자료 파일로 PowerPoint·Word·Excel 문서를 만듭니다. 표·차트·수식까지 편집 가능한 네이티브 파일로 내려받습니다.">
+<meta name="theme-color" content="#ffffff">
+<title>문서 자동화 · PPT·워드·엑셀</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 28 28" width="24" height="24">
+        <rect x="1.2" y="1.2" width="25.6" height="25.6" rx="7" fill="none" stroke="currentColor" stroke-opacity=".22"/>
+        <path d="M8 9.2h9.2M8 13.6h12M8 18h7" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+        <circle cx="20.6" cy="8.4" r="2.1" fill="currentColor" opacity=".9"/>
+      </svg>
+    </span>
+    <span class="brand-text">
+      <strong>문서 자동화</strong>
+      <em>PPT · 워드 · 엑셀을 한 번에</em>
+    </span>
+  </div>
+  <div class="top-actions">
+    <button id="advBtn" class="link-btn" type="button" aria-expanded="false" aria-controls="advPanel">고급 설정</button>
+    <a class="link-btn" href="https://github.com/miracle2617/doc-automation-agent" target="_blank" rel="noopener">GitHub</a>
+  </div>
+</header>
+
+<main id="main" class="shell">
+  <section class="studio" aria-label="문서 만들기">
+    <!-- ① 요청 -->
+    <div class="step">
+      <div class="step-head">
+        <span class="step-no">1</span>
+        <div class="step-copy">
+          <h2>무엇을 만들까요?</h2>
+          <p>하고 싶은 일을 한두 문장으로 적어 주세요. 어떤 문서가 필요한지 알아서 잡습니다.</p>
+        </div>
+      </div>
+      <div class="prompt-wrap">
+        <label class="sr-only" for="prompt">요청 내용</label>
+        <textarea id="prompt" rows="4" spellcheck="false"
+          placeholder="예: 업무 고과 평가에서 70점 이상은 합격, 70점 미만은 불합격으로 엑셀 파일 만들어줘"></textarea>
+        <div class="prompt-foot">
+          <span id="promptHint" class="hint">파일을 올리면 그 자료의 수치로 문서를 만듭니다.</span>
+          <button id="clearPrompt" class="text-btn" type="button">지우기</button>
+        </div>
+      </div>
+      <div class="examples" id="examples" aria-label="예시 요청">
+        <button type="button" data-fill="업무 고과 평가에서 70점 이상은 합격, 70점 미만은 불합격으로 엑셀 파일 만들어줘">70점 기준 합격 판정 엑셀</button>
+        <button type="button" data-fill="부서별 매출 피벗 테이블과 차트, 대시보드 만들어줘">피벗·대시보드</button>
+        <button type="button" data-fill="내일 임원 보고용 4분기 실적 보고서 PPT와 워드 만들어줘">임원 보고 PPT·워드</button>
+      </div>
+    </div>
+
+    <!-- ② 자료 -->
+    <div class="step">
+      <div class="step-head">
+        <span class="step-no">2</span>
+        <div class="step-copy">
+          <h3>자료가 있으면 올려 주세요 <span class="optional">선택</span></h3>
+          <p>엑셀·CSV·PDF·워드·PPT·사진 모두 됩니다. 올린 자료의 숫자만 사용합니다.</p>
+        </div>
+      </div>
+      <label class="drop" id="drop" tabindex="0">
+        <input id="file" type="file" multiple
+          accept=".xlsx,.xlsm,.csv,.tsv,.txt,.md,.json,.docx,.pptx,.pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp">
+        <span class="drop-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <span class="drop-text"><strong>파일 올리기</strong><em>끌어다 놓아도 됩니다 · 최대 20MB</em></span>
+      </label>
+      <ul id="fileList" class="files" aria-live="polite"></ul>
+    </div>
+
+    <!-- ③ 문서 -->
+    <div class="step">
+      <div class="step-head">
+        <span class="step-no">3</span>
+        <div class="step-copy">
+          <h3>만들 문서를 고르세요</h3>
+          <p>요청에 맞춰 미리 골라 두었습니다. 필요하면 눌러서 바꾸세요.</p>
+        </div>
+      </div>
+      <div class="doc-types" id="docTypes" role="group" aria-label="문서 종류">
+        <button type="button" class="doc-type" data-doc="ppt" aria-pressed="true">
+          <span class="doc-ico" aria-hidden="true">P</span>
+          <span class="doc-name">PPT</span>
+          <span class="doc-desc">발표자료</span>
+        </button>
+        <button type="button" class="doc-type" data-doc="word" aria-pressed="true">
+          <span class="doc-ico" aria-hidden="true">W</span>
+          <span class="doc-name">워드</span>
+          <span class="doc-desc">보고서·기안·회의록</span>
+        </button>
+        <button type="button" class="doc-type" data-doc="excel" aria-pressed="true">
+          <span class="doc-ico" aria-hidden="true">X</span>
+          <span class="doc-name">엑셀</span>
+          <span class="doc-desc">수식·피벗·차트</span>
+        </button>
+      </div>
+      <div class="pack-row" id="packRow">
+        <div class="pack-current">
+          <span class="pack-swatches" id="packSwatches" aria-hidden="true"></span>
+          <span class="pack-label"><em>PPT 디자인</em><strong id="packName">컨설팅 정밀그리드</strong></span>
+        </div>
+        <button type="button" id="openPacks" class="ghost-btn">디자인 60종에서 고르기</button>
+      </div>
+    </div>
+
+    <div class="cta">
+      <button type="button" id="go" class="primary-btn">
+        <span class="cta-label">문서 만들기</span>
+        <span class="cta-spinner" aria-hidden="true"></span>
+      </button>
+      <button type="button" id="reset" class="text-btn">처음부터</button>
+    </div>
+    <p class="cta-note" id="ctaNote">서버로 보내지 않습니다. 파일은 이 브라우저 안에서만 읽습니다.</p>
+  </section>
+
+  <!-- 결과 -->
+  <section class="result" id="result" aria-label="미리보기와 다운로드">
+    <div class="result-head">
+      <div class="result-tabs" id="resultTabs" role="tablist" aria-label="문서 종류">
+        <button type="button" role="tab" class="rtab" data-tab="ppt" aria-selected="true">PPT <span class="rtab-count" id="cnt-ppt">0</span></button>
+        <button type="button" role="tab" class="rtab" data-tab="word" aria-selected="false">워드 <span class="rtab-count" id="cnt-word">0</span></button>
+        <button type="button" role="tab" class="rtab" data-tab="excel" aria-selected="false">엑셀 <span class="rtab-count" id="cnt-excel">0</span></button>
+      </div>
+      <div class="result-actions">
+        <button type="button" id="dlOne" class="primary-btn small" disabled>내려받기</button>
+      </div>
+    </div>
+
+    <div class="empty" id="empty">
+      <div class="empty-art" aria-hidden="true">
+        <span class="sheet s1"></span><span class="sheet s2"></span><span class="sheet s3"></span>
+      </div>
+      <h3>만든 문서가 여기에 바로 나타납니다</h3>
+      <p>왼쪽에서 요청을 적고 <b>문서 만들기</b>를 누르면, 슬라이드·페이지·시트를 그대로 미리 보고 내려받을 수 있습니다.</p>
+    </div>
+
+    <div class="preview-area" id="previewArea" hidden>
+      <div class="preview-meta" id="previewMeta"></div>
+      <div class="preview" id="preview"></div>
+      <div class="preview-foot" id="previewFoot"></div>
+    </div>
+  </section>
+</main>
+
+<!-- 디자인 팩 -->
+<div class="modal" id="packModal" hidden role="dialog" aria-modal="true" aria-labelledby="packTitle">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <h2 id="packTitle">PPT 디자인 60종</h2>
+        <p>고른 디자인이 미리보기와 내려받는 파일에 똑같이 적용됩니다.</p>
+      </div>
+      <button type="button" class="icon-btn" id="closePacks" aria-label="닫기">✕</button>
+    </div>
+    <div class="modal-tools">
+      <input id="packSearch" type="search" placeholder="디자인 이름 검색" aria-label="디자인 검색">
+      <div class="pack-groups" id="packGroups"></div>
+    </div>
+    <div class="pack-grid" id="packGrid"></div>
+    <div class="modal-foot">
+      <span id="packCount">60개</span>
+      <button type="button" id="applyPack" class="primary-btn small">이 디자인으로</button>
+    </div>
+  </div>
+</div>
+
+<!-- 고급 설정 -->
+<aside class="adv" id="advPanel" hidden aria-label="고급 설정">
+  <div class="adv-head">
+    <h2>고급 설정</h2>
+    <button type="button" class="icon-btn" id="closeAdv" aria-label="닫기">✕</button>
+  </div>
+  <p class="adv-note">비워 두어도 문서는 그대로 만들어집니다. 여기 값은 이 브라우저에만 저장됩니다.</p>
+  <label class="field"><span>작성자</span><input id="advAuthor" type="text" placeholder="예: 박영준"></label>
+  <label class="field"><span>부서</span><input id="advDept" type="text" placeholder="예: 경영기획팀"></label>
+  <label class="field"><span>OpenAI API 키 <em>선택</em></span><input id="advKey" type="password" placeholder="sk-..." autocomplete="off"></label>
+  <p class="adv-help">키를 넣으면 문장만 다듬습니다. 숫자·표·수식은 그대로 두고, 키가 없으면 이 단계를 건너뜁니다.</p>
+  <button type="button" id="saveAdv" class="ghost-btn wide">저장</button>
+</aside>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="js/core.js"></script>
+<script src="js/zip.js"></script>
+<script src="js/xlsx-adv.js"></script>
+<script src="js/xlsx-pivot.js"></script>
+<script src="js/xlsx.js"></script>
+<script src="js/docx.js"></script>
+<script src="js/chartkit.js"></script>
+<script src="js/pptx.js"></script>
+<script src="js/xlsx-read.js"></script>
+<script src="js/pdf.js"></script>
+<script src="js/file-read.js"></script>
+<script src="js/image.js"></script>
+<script src="js/design-packs.js"></script>
+<script src="js/design.js"></script>
+<script src="js/style.js"></script>
+<script src="js/ingest.js"></script>
+<script src="js/prompt.js"></script>
+<script src="js/analyze.js"></script>
+<script src="js/compose.js"></script>
+<script src="js/sheet.js"></script>
+<script src="js/preview.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

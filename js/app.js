@@ -1,0 +1,514 @@
+/* ==========================================================================
+   문서 자동화 · app.js
+   화면 조작 — 요청 → 자료 → 문서 선택 → 생성·미리보기·내려받기
+   ========================================================================== */
+(function (global) {
+  'use strict';
+  var ATC = global.ATC;
+  var C = ATC.core;
+
+  var $ = function (sel, root) { return (root || document).querySelector(sel); };
+  var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+
+  var state = {
+    prompt: '',
+    targets: { ppt: true, word: true, excel: true },
+    manual: false,
+    files: [],
+    ctx: null,
+    packId: null,
+    busy: false,
+    out: { ppt: null, word: null, excel: null },
+    tab: 'ppt',
+    sheetIndex: 0,
+    adv: { author: '', dept: '', key: '' }
+  };
+
+  /* ---------------------------------------------------------------- 저장 */
+  function loadPrefs() {
+    try {
+      var raw = localStorage.getItem('docauto.prefs');
+      if (raw) state.adv = Object.assign(state.adv, JSON.parse(raw));
+      var pack = localStorage.getItem('docauto.pack');
+      if (pack) state.packId = pack;
+    } catch (e) { /* 저장소를 못 쓰는 환경 */ }
+    if (!state.packId && ATC.design) state.packId = ATC.design.defaultId();
+  }
+  function savePrefs() {
+    try {
+      localStorage.setItem('docauto.prefs', JSON.stringify(state.adv));
+      if (state.packId) localStorage.setItem('docauto.pack', state.packId);
+    } catch (e) { /* 무시 */ }
+  }
+
+  function toast(msg) {
+    var el = $('#toast');
+    el.textContent = msg;
+    el.classList.add('on');
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(function () { el.classList.remove('on'); }, 2600);
+  }
+
+  /* ---------------------------------------------------------------- 팩 */
+  function currentPack() {
+    return (ATC.design && ATC.design.get(state.packId)) || (ATC.design && ATC.design.current(null)) || null;
+  }
+  function paintPack() {
+    var pack = currentPack();
+    if (!pack) return;
+    $('#packName').textContent = pack.name;
+    var p = pack.palette || {};
+    $('#packSwatches').innerHTML = ['bg', 'accent', 'accent2', 'ink'].map(function (k) {
+      return '<i style="background:#' + (p[k] || 'ffffff') + '"></i>';
+    }).join('');
+  }
+
+  function renderPackGrid() {
+    var grid = $('#packGrid');
+    var q = ($('#packSearch').value || '').trim().toLowerCase();
+    var group = grid.getAttribute('data-group') || '';
+    var packs = (ATC.design ? ATC.design.list() : []).filter(function (p) {
+      if (group && p.group !== group) return false;
+      if (!q) return true;
+      return (p.name + ' ' + (p.summary || '') + ' ' + (p.family || '')).toLowerCase().indexOf(q) >= 0;
+    });
+    grid.innerHTML = packs.map(function (p) {
+      var pal = p.palette || {};
+      var sw = ['bg', 'surface', 'accent', 'accent2', 'ink'].map(function (k) {
+        return '<i style="background:#' + (pal[k] || 'fff') + '"></i>';
+      }).join('');
+      var thumb = p.thumb
+        ? '<img class="pack-thumb" src="' + p.thumb + '" alt="" loading="lazy">'
+        : '<span class="pack-thumb ph" style="background:#' + (pal.bg || 'E5E7EB') + ';color:#' + (pal.ink || '111') + '">' + (p.name || '').slice(0, 2) + '</span>';
+      return '<button type="button" class="pack-card" data-pack="' + p.id + '" aria-pressed="' + (p.id === state.packId) + '">' +
+        thumb + (p.recommended ? '<span class="pack-badge">추천</span>' : '') +
+        '<span class="pack-meta"><strong>' + C.escHtml(p.name) + '</strong><em>' + C.escHtml(p.summary || '') + '</em>' +
+        '<span class="pack-swatch">' + sw + '</span></span></button>';
+    }).join('') || '<p class="pack-empty">해당하는 디자인이 없습니다.</p>';
+    $('#packCount').textContent = packs.length + '개';
+  }
+
+  function renderPackGroups() {
+    var groups = (ATC.design ? ATC.design.groups() : []) || [];
+    var el = $('#packGroups');
+    el.innerHTML = '<button type="button" data-group="" aria-pressed="true">전체</button>' + groups.map(function (g) {
+      return '<button type="button" data-group="' + g.id + '" aria-pressed="false">' + C.escHtml(g.label) + '</button>';
+    }).join('');
+    $$('button', el).forEach(function (b) {
+      b.addEventListener('click', function () {
+        $$('button', el).forEach(function (x) { x.setAttribute('aria-pressed', 'false'); });
+        b.setAttribute('aria-pressed', 'true');
+        $('#packGrid').setAttribute('data-group', b.getAttribute('data-group') || '');
+        renderPackGrid();
+      });
+    });
+  }
+
+  /* ---------------------------------------------------------------- 요청 해석 */
+  var EXPLICIT = /(ppt|피피티|프레젠테이션|발표\s*자료|슬라이드|워드|word|보고서|기안|제안서|회의록|엑셀|excel|스프레드시트|xlsx|시트)/i;
+
+  function readPrompt() {
+    state.prompt = $('#prompt').value;
+    var plan = ATC.prompt.parse(state.prompt, state.ctx);
+    if (EXPLICIT.test(state.prompt) && !state.manual) {
+      state.targets = { ppt: plan.targets.ppt, word: plan.targets.word, excel: plan.targets.excel };
+    }
+    paintTargets();
+    var kindText = { report: '업무 보고서', draft: '기안서', proposal: '제안서', minutes: '회의록' }[plan.docKind];
+    var parts = [];
+    if (plan.judge && (plan.judge.rules.length || plan.judge.grades.length)) {
+      parts.push(plan.judge.grades.length
+        ? '등급 ' + plan.judge.grades.length + '단계'
+        : plan.judge.rules[0].n + (plan.judge.rules[0].unit || '점') + ' ' + ATC.prompt.OP_TEXT[plan.judge.rules[0].op] + ' ' + plan.judge.yes);
+    }
+    if (plan.pivot && plan.pivot.requested) parts.push('피벗·집계');
+    if (plan.sections.length) parts.push('목차 ' + plan.sections.length + '개');
+    $('#promptHint').textContent = parts.length
+      ? '요청에서 잡은 것: ' + parts.join(' · ') + ' · 문서는 ' + kindText + '로 씁니다.'
+      : '파일을 올리면 그 자료의 수치로 문서를 만듭니다.';
+    $$('#examples button').forEach(function (b) {
+      b.classList.toggle('used', b.getAttribute('data-fill') === state.prompt.trim());
+    });
+  }
+
+  function paintTargets() {
+    $$('#docTypes .doc-type').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(!!state.targets[b.getAttribute('data-doc')]));
+    });
+    $('#packRow').classList.toggle('off', !state.targets.ppt);
+  }
+
+  /* ---------------------------------------------------------------- 파일 */
+  function fmtKind(kind) {
+    return ({ xlsx: 'XLSX', docx: 'DOCX', pptx: 'PPTX', pdf: 'PDF', table: 'TABLE', doc: 'TEXT', image: 'IMG', text: 'TEXT' })[kind] || 'FILE';
+  }
+
+  function renderFiles() {
+    var list = $('#fileList');
+    if (!state.files.length) { list.innerHTML = ''; return; }
+    list.innerHTML = state.files.map(function (f, i) {
+      var ok = f.info.ok !== false;
+      return '<li class="' + (ok ? '' : 'err') + '">' +
+        '<span class="fkind">' + fmtKind(f.info.kind) + '</span>' +
+        '<span class="fname" title="' + C.escHtml(f.name) + '">' + C.escHtml(f.name) + '</span>' +
+        '<span class="fnote">' + C.escHtml(ok ? (f.info.note || '') : (f.info.error || '읽지 못했습니다')) + '</span>' +
+        '<button type="button" class="fdel" data-del="' + i + '" aria-label="' + C.escHtml(f.name) + ' 빼기">✕</button>' +
+        '</li>';
+    }).join('');
+    $$('#fileList .fdel').forEach(function (b) {
+      b.addEventListener('click', function () {
+        state.files.splice(Number(b.getAttribute('data-del')), 1);
+        rebuildCtx();
+      });
+    });
+  }
+
+  function rebuildCtx() {
+    var tables = [], docs = [], images = [];
+    state.files.forEach(function (f) {
+      (f.tables || []).forEach(function (t) { tables.push(t); });
+      (f.docs || []).forEach(function (d) { docs.push(d); });
+      (f.images || []).forEach(function (i) { images.push(i); });
+    });
+    state.ctx = { tables: tables, docs: docs, images: images, files: state.files.map(function (f) { return f.info; }) };
+    renderFiles();
+    readPrompt();
+  }
+
+  async function addFiles(fileList) {
+    var arr = Array.prototype.slice.call(fileList || []);
+    if (!arr.length) return;
+    var big = arr.filter(function (f) { return f.size > 20 * 1024 * 1024; });
+    arr = arr.filter(function (f) { return f.size <= 20 * 1024 * 1024; });
+    if (big.length) toast('20MB 가 넘는 파일 ' + big.length + '개는 올리지 않았습니다.');
+    if (!arr.length) return;
+    var drop = $('#drop');
+    drop.classList.add('busy');
+    try {
+      var res = await ATC.ingest.readFiles(arr);
+      arr.forEach(function (f, i) {
+        var info = (res.files || [])[i] || { kind: 'text', ok: true, note: '' };
+        state.files.push({
+          name: f.name,
+          info: info,
+          tables: (res.tables || []).filter(function (t) { return t.source === f.name; }),
+          docs: (res.docs || []).filter(function (d) { return d.name === f.name; }),
+          images: (res.images || []).filter(function (im) { return im.name === f.name; })
+        });
+      });
+      (res.errors || []).forEach(function (e) { toast(e.name + ': ' + e.message); });
+      rebuildCtx();
+    } catch (err) {
+      toast('파일을 읽지 못했습니다: ' + (err.message || err));
+    } finally {
+      drop.classList.remove('busy');
+    }
+  }
+
+  /* ---------------------------------------------------------------- 생성 */
+  function fileBase(title) {
+    return C.slug(title || '문서') || 'document';
+  }
+
+  function setBusy(on, label) {
+    state.busy = on;
+    var btn = $('#go');
+    btn.classList.toggle('busy', on);
+    btn.disabled = on;
+    $('.cta-label', btn).textContent = label || '문서 만들기';
+  }
+
+  async function generate() {
+    if (state.busy) return;
+    readPrompt();
+    var text = ($('#prompt').value || '').trim();
+    if (!text && !state.files.length) {
+      toast('만들 내용을 한 줄 적어 주세요.');
+      $('#prompt').focus();
+      return;
+    }
+    if (!state.targets.ppt && !state.targets.word && !state.targets.excel) {
+      toast('문서 종류를 하나 이상 골라 주세요.');
+      return;
+    }
+    setBusy(true, '만드는 중');
+    state.out = { ppt: null, word: null, excel: null };
+
+    await new Promise(function (r) { setTimeout(r, 30); });
+    try {
+      var plan = ATC.prompt.parse(text, state.ctx);
+      plan.author = state.adv.author || '';
+      plan.department = state.adv.dept || '';
+      if (!plan.title) plan.title = '업무 문서';
+
+      var facts = ATC.compose.facts(state.ctx, plan);
+      var base = fileBase(plan.title);
+      var stamp = C.fmtDate(new Date()).replace(/-/g, '');
+      var result = { plan: plan, facts: facts, files: [] };
+
+      if (state.targets.ppt) {
+        var report = ATC.compose.ppt(facts, plan, state.ctx);
+        report.footer = C.truncate(plan.title, 26) + ' · ' + facts.dateLabel;
+        var pack = currentPack();
+        var pptBytes = ATC.pptx.build(report, pack);
+        result.ppt = { model: report, pack: pack, bytes: pptBytes, name: base + '_' + stamp + '.pptx', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
+      }
+      if (state.targets.word) {
+        var wreport = ATC.compose.word(facts, plan);
+        var docxBytes = ATC.docx.build(wreport);
+        result.word = { model: wreport, bytes: docxBytes, name: base + '_' + stamp + '.docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+      }
+      if (state.targets.excel) {
+        var built = ATC.sheet.build(facts, plan, state.ctx);
+        var xlsxBytes = ATC.xlsx.build(built.book);
+        result.excel = { model: built.book, mode: built.mode, bytes: xlsxBytes, name: base + '_' + stamp + '.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+      }
+
+      state.out = { ppt: result.ppt || null, word: result.word || null, excel: result.excel || null };
+      state.plan = plan;
+      state.facts = facts;
+      state.sheetIndex = 0;
+      var first = state.out.ppt ? 'ppt' : state.out.word ? 'word' : 'excel';
+      state.tab = first;
+      paintResult();
+      if (window.matchMedia('(max-width: 1080px)').matches) {
+        var r = $('#result');
+        if (r && r.scrollIntoView) r.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      toast('문서를 만들었습니다. 미리보기에서 확인하고 내려받으세요.');
+    } catch (err) {
+      console.error(err);
+      toast('문서를 만들지 못했습니다: ' + (err.message || err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function paintResult() {
+    var has = state.out.ppt || state.out.word || state.out.excel;
+    $('#empty').hidden = !!has;
+    $('#previewArea').hidden = !has;
+    [['ppt', '#cnt-ppt'], ['word', '#cnt-word'], ['excel', '#cnt-excel']].forEach(function (pair) {
+      var el = $(pair[1]);
+      el.textContent = state.out[pair[0]] ? '1' : '0';
+      el.setAttribute('data-zero', state.out[pair[0]] ? '0' : '1');
+    });
+    $$('#resultTabs .rtab').forEach(function (b) {
+      var k = b.getAttribute('data-tab');
+      b.setAttribute('aria-selected', String(k === state.tab));
+      b.disabled = !state.out[k];
+    });
+    var dl = $('#dlOne');
+    dl.disabled = !state.out[state.tab];
+    if (!has) return;
+
+    var plan = state.plan || {};
+    var metaBits = ['<b>' + C.escHtml(plan.title || '') + '</b>'];
+    if (state.facts && state.facts.hasData) metaBits.push('자료: ' + C.escHtml(C.truncate(state.facts.sourceLabel, 44)));
+    else metaBits.push('자료 없이 요청만으로 구성 — 수치는 입력 항목으로 남겼습니다');
+    metaBits.push('기준일 ' + C.fmtDate(new Date()));
+    $('#previewMeta').innerHTML = metaBits.map(function (m) { return '<span>' + m + '</span>'; }).join('');
+
+    var host = $('#preview');
+    if (state.tab === 'ppt' && state.out.ppt) {
+      var d = ATC.preview.deck(state.out.ppt.model, state.out.ppt.pack);
+      host.innerHTML = d.html;
+      $('#previewFoot').innerHTML = '<div>' + d.count + '장 · 16:9 · 표·차트 편집 가능 · 디자인: ' + C.escHtml(state.out.ppt.pack ? state.out.ppt.pack.name : '기본') + '</div>';
+      host.appendChild(makeFacts('ppt', state.out.ppt.model));
+    } else if (state.tab === 'word' && state.out.word) {
+      host.innerHTML = ATC.preview.word(state.out.word.model);
+      $('#previewFoot').innerHTML = '<div>A4 · 문서 종류: ' + C.escHtml(ATC.compose.kindLabel(state.out.word.model.kind)) + ' · 머리글·바닥글 페이지 번호</div>';
+      host.appendChild(makeFacts('word', state.out.word.model));
+    } else if (state.tab === 'excel' && state.out.excel) {
+      host.innerHTML = ATC.preview.excel(state.out.excel.model, state.sheetIndex);
+      $('#previewFoot').innerHTML = '<div>' + state.out.excel.model.sheets.length + '시트 · ' + (state.out.excel.mode === 'judge' ? '판정 수식' : state.out.excel.mode === 'pivot' ? '피벗·대시보드' : state.out.excel.mode === 'data' ? '자료 집계' : '입력 양식') + ' · 수정하면 다시 계산됩니다</div>';
+      host.appendChild(makeFacts('excel', state.out.excel.model));
+      $$('.sheet-tab', host).forEach(function (b) {
+        b.addEventListener('click', function () {
+          state.sheetIndex = Number(b.getAttribute('data-sheet'));
+          paintResult();
+        });
+      });
+    }
+    $('#downloadRow') && $('#downloadRow').remove();
+    var row = document.createElement('div');
+    row.id = 'downloadRow';
+    row.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:14px';
+    Object.keys(state.out).forEach(function (k) {
+      if (!state.out[k]) return;
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ghost-btn';
+      b.textContent = ({ ppt: 'PPT 내려받기', word: '워드 내려받기', excel: '엑셀 내려받기' })[k];
+      b.addEventListener('click', function () { download(k); });
+      row.appendChild(b);
+    });
+    host.appendChild(row);
+  }
+
+  function makeFacts(kind, model) {
+    var wrap = document.createElement('div');
+    wrap.innerHTML = ATC.preview.facts(kind, model, state.plan);
+    return wrap;
+  }
+
+  function download(kind) {
+    var o = state.out[kind];
+    if (!o) return;
+    C.download(o.name, o.bytes, o.mime);
+    toast(o.name + ' 을(를) 내려받았습니다.');
+  }
+
+  /* ---------------------------------------------------------------- 초기화 */
+  function reset() {
+    state.files = [];
+    state.ctx = null;
+    state.out = { ppt: null, word: null, excel: null };
+    state.manual = false;
+    state.targets = { ppt: true, word: true, excel: true };
+    $('#prompt').value = '';
+    renderFiles();
+    readPrompt();
+    paintResult();
+  }
+
+  function bind() {
+    $('#prompt').addEventListener('input', C.debounce(readPrompt, 220));
+    $('#clearPrompt').addEventListener('click', function () { $('#prompt').value = ''; readPrompt(); $('#prompt').focus(); });
+    $$('#examples button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        $('#prompt').value = b.getAttribute('data-fill');
+        readPrompt();
+        $('#prompt').focus();
+      });
+    });
+
+    var drop = $('#drop');
+    var input = $('#file');
+    input.addEventListener('change', function () { addFiles(input.files); input.value = ''; });
+    ['dragenter', 'dragover'].forEach(function (ev) {
+      drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); });
+    });
+    ['dragleave', 'drop'].forEach(function (ev) {
+      drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); });
+    });
+    drop.addEventListener('drop', function (e) {
+      if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files);
+    });
+    drop.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); }
+    });
+
+    $$('#docTypes .doc-type').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var k = b.getAttribute('data-doc');
+        state.targets[k] = !state.targets[k];
+        state.manual = true;
+        paintTargets();
+      });
+    });
+
+    $('#go').addEventListener('click', generate);
+    $('#reset').addEventListener('click', reset);
+    $('#dlOne').addEventListener('click', function () { download(state.tab); });
+
+    $$('#resultTabs .rtab').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (!state.out[b.getAttribute('data-tab')]) return;
+        state.tab = b.getAttribute('data-tab');
+        paintResult();
+      });
+    });
+
+    /* 팩 모달 */
+    var modal = $('#packModal');
+    $('#openPacks').addEventListener('click', function () {
+      modal.hidden = false;
+      renderPackGroups();
+      renderPackGrid();
+      $('#packSearch').focus();
+    });
+    $('#closePacks').addEventListener('click', function () { modal.hidden = true; });
+    modal.addEventListener('click', function (e) { if (e.target === modal) modal.hidden = true; });
+    $('#packSearch').addEventListener('input', C.debounce(renderPackGrid, 160));
+    $('#packGrid').addEventListener('click', function (e) {
+      var card = e.target.closest ? e.target.closest('.pack-card') : null;
+      if (!card) return;
+      $$('#packGrid .pack-card').forEach(function (c) { c.setAttribute('aria-pressed', 'false'); });
+      card.setAttribute('aria-pressed', 'true');
+      state.packId = card.getAttribute('data-pack');
+    });
+    $('#applyPack').addEventListener('click', function () {
+      savePrefs();
+      paintPack();
+      modal.hidden = true;
+      if (state.out.ppt) toast('디자인을 바꿨습니다. 문서 만들기를 다시 누르면 적용됩니다.');
+    });
+
+    /* 고급 설정 */
+    var adv = $('#advPanel');
+    $('#advBtn').addEventListener('click', function () {
+      adv.hidden = !adv.hidden;
+      $('#advBtn').setAttribute('aria-expanded', String(!adv.hidden));
+      if (!adv.hidden) {
+        $('#advAuthor').value = state.adv.author || '';
+        $('#advDept').value = state.adv.dept || '';
+        $('#advKey').value = state.adv.key || '';
+        $('#advAuthor').focus();
+      }
+    });
+    $('#closeAdv').addEventListener('click', function () {
+      adv.hidden = true;
+      $('#advBtn').setAttribute('aria-expanded', 'false');
+    });
+    $('#saveAdv').addEventListener('click', function () {
+      state.adv.author = $('#advAuthor').value.trim();
+      state.adv.dept = $('#advDept').value.trim();
+      state.adv.key = $('#advKey').value.trim();
+      savePrefs();
+      adv.hidden = true;
+      $('#advBtn').setAttribute('aria-expanded', 'false');
+      toast('저장했습니다.');
+    });
+
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        if (!modal.hidden) modal.hidden = true;
+        if (!adv.hidden) { adv.hidden = true; $('#advBtn').setAttribute('aria-expanded', 'false'); }
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') generate();
+    });
+  }
+
+  function init() {
+    loadPrefs();
+    if (!ATC.design) {
+      toast('디자인 데이터를 불러오지 못했습니다. 새로고침해 주세요.');
+    }
+    paintPack();
+    bind();
+    renderFiles();
+    readPrompt();
+    paintResult();
+  }
+
+  /* 점검·테스트용 창구 — 화면과 같은 함수를 그대로 쓴다 */
+  global.DOCAPI = {
+    state: state,
+    generate: generate,
+    setPrompt: function (t) { $('#prompt').value = t; readPrompt(); },
+    setTargets: function (t) { state.targets = Object.assign({}, state.targets, t); state.manual = true; paintTargets(); },
+    setPack: function (id) { state.packId = id; paintPack(); },
+    addFiles: addFiles,
+    base64: function (kind) {
+      var o = state.out[kind];
+      if (!o) return null;
+      return { name: o.name, b64: ATC.zip.base64(o.bytes), size: o.bytes.length };
+    },
+    plan: function () { return ATC.prompt.parse(state.prompt, state.ctx); },
+    facts: function () { return state.facts || null; }
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})(window);
