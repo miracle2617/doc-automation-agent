@@ -82,6 +82,13 @@
     return '<w:p>' + ppr + run(text, Object.assign({}, o, { size: o.size || 10 })) + '</w:p>';
   }
 
+  /* 띄어쓰기 없는 긴 토큰(URL·코드)은 칸을 뚫고 나간다 — 보이지 않는 줄바꿈점을 넣어 접히게 한다 */
+  function softBreak(text) {
+    return String(text).replace(/\S{24,}/g, function (tok) {
+      return tok.replace(/(.{14})/g, '$1\u200B');
+    });
+  }
+
   function cell(text, opts) {
     var o = opts || {};
     var width = o.width || 2000;
@@ -89,7 +96,7 @@
     var borders = o.borders === false ? '<w:tcBorders>' +
       '<w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/>' +
       '</w:tcBorders>' : '';
-    var paras = Array.isArray(o.paragraphs) ? o.paragraphs.join('') : para(String(text === null || text === undefined ? '' : text), {
+    var paras = Array.isArray(o.paragraphs) ? o.paragraphs.join('') : para(softBreak(String(text === null || text === undefined ? '' : text)), {
       size: o.size || 9.5,
       bold: !!o.bold,
       color: o.color || INK,

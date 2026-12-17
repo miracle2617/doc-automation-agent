@@ -19,6 +19,11 @@
   var ACCENT_SOFT = 'EBF0FC';
   var MUTED = '6B7480';
 
+  /* 수식은 파일에 쓰기 직전에 OOXML 함수 이름 규칙(_xlfn.)으로 정규화한다 */
+  function nf(formula) {
+    return ATC.xlfn ? ATC.xlfn.normalize(formula) : String(formula === null || formula === undefined ? '' : formula);
+  }
+
   function colLetter(n) {
     var s = '';
     while (n > 0) {
@@ -173,16 +178,33 @@
 
   function cellRef(colIdx, rowIdx) { return colLetter(colIdx + 1) + rowIdx; }
 
+  /* 블록이 차지하는 행 수 — 표는 마지막에 빈 행을 하나 둔다(렌더링과 같게 센다).
+     시트 모델에서 수식이 가리킬 행 번호를 정할 때 쓴다. */
+  function blockRows(b) {
+    if (!b) return 0;
+    if (b.t === 'title' || b.t === 'sub' || b.t === 'heading' || b.t === 'note') return 1;
+    if (b.t === 'space') return b.h || 1;
+    if (b.t === 'kpi') return 2;
+    if (b.t === 'grid') return (b.rows || []).length;
+    if (b.t === 'table') {
+      return (b.header === false ? 0 : 1) + (b.rows || []).length + (b.totals ? 1 : 0) + (b.note ? 1 : 0) + 1;
+    }
+    return 0;
+  }
+  function rowsUsed(blocks) {
+    return (blocks || []).reduce(function (a, b) { return a + blockRows(b); }, 0);
+  }
+
   function cellXml(ref, cell, styleOverride) {
     if (cell === null || cell === undefined || cell === '') return '<c r="' + ref + '"' + (styleOverride ? ' s="' + styleOverride + '"' : '') + '/>';
     if (typeof cell === 'object' && cell.f) {
       var st = styleOverride || cell.s || XF.text;
       if (typeof cell.v === 'string' && cell.v !== '') {
         /* 문자열 결과를 미리 계산해 둔다 — 열었을 때 바로 보이게 (t="str") */
-        return '<c r="' + ref + '" s="' + st + '" t="str"><f>' + esc(cell.f) + '</f><v>' + esc(cell.v) + '</v></c>';
+        return '<c r="' + ref + '" s="' + st + '" t="str"><f>' + esc(nf(cell.f)) + '</f><v>' + esc(cell.v) + '</v></c>';
       }
       var cached = typeof cell.v === 'number' && isFinite(cell.v) ? '<v>' + cell.v + '</v>' : '';
-      return '<c r="' + ref + '" s="' + st + '"><f>' + esc(cell.f) + '</f>' + cached + '</c>';
+      return '<c r="' + ref + '" s="' + st + '"><f>' + esc(nf(cell.f)) + '</f>' + cached + '</c>';
     }
     if (typeof cell === 'object') {
       var v = cell.v;
@@ -323,7 +345,7 @@
           labelCells += '<c r="' + cellRef(idx, r + 1) + '" s="' + XF.kpiLabel + '" t="inlineStr"><is><t>' + esc(it.label || '') + '</t></is></c>';
           if (it.formula) {
             var isStr = typeof it.cached === 'string';
-            valueCells += '<c r="' + cellRef(idx, r + 2) + '" s="' + XF.kpiValue + '"' + (isStr ? ' t="str"' : '') + '><f>' + esc(it.formula) + '</f>' +
+            valueCells += '<c r="' + cellRef(idx, r + 2) + '" s="' + XF.kpiValue + '"' + (isStr ? ' t="str"' : '') + '><f>' + esc(nf(it.formula)) + '</f>' +
               (it.cached === undefined || it.cached === null || it.cached === '' ? '' : '<v>' + (isStr ? esc(it.cached) : it.cached) + '</v>') + '</c>';
           } else {
             valueCells += '<c r="' + cellRef(idx, r + 2) + '" s="' + XF.kpiValue + '" t="inlineStr"><is><t>' + esc(it.value || '') + '</t></is></c>';
@@ -406,7 +428,7 @@
               var tot = '$' + colLetter(col.shareOf + 1) + '$' + totalRowNum;
               var rawV = typeof dataRow[col.shareOf] === 'number' ? dataRow[col.shareOf] : C.toNumber(dataRow[col.shareOf]);
               var cached = sumOf[i] ? (rawV || 0) / sumOf[i] : 0;
-              cells += '<c r="' + ref + '" s="' + XF.pct + '"><f>' + base + '/' + tot + '</f><v>' + (Math.round(cached * 10000) / 10000) + '</v></c>';
+              cells += '<c r="' + ref + '" s="' + XF.pct + '"><f>' + esc(nf(base + '/' + tot)) + '</f><v>' + (Math.round(cached * 10000) / 10000) + '</v></c>';
               return;
             }
             if (col.formula) {
@@ -424,7 +446,7 @@
                 strAttr = ' t="str"';
                 cachedXml = '<v>' + esc(cachedVal) + '</v>';
               }
-              cells += '<c r="' + ref + '" s="' + style + '"' + strAttr + '><f>' + esc(fml) + '</f>' + cachedXml + '</c>';
+              cells += '<c r="' + ref + '" s="' + style + '"' + strAttr + '><f>' + esc(nf(fml)) + '</f>' + cachedXml + '</c>';
               return;
             }
             if (col.growthOf !== undefined) {
@@ -437,7 +459,7 @@
                 var prevRow = (b.rows || [])[ri - 1] || [];
                 var prevV = typeof prevRow[col.growthOf] === 'number' ? prevRow[col.growthOf] : C.toNumber(prevRow[col.growthOf]);
                 var g = prevV ? ((curV || 0) - prevV) / Math.abs(prevV) : 0;
-                cells += '<c r="' + ref + '" s="' + XF.pct + '"><f>IF(' + prevRef + '=0,0,(' + cur + '-' + prevRef + ')/ABS(' + prevRef + '))</f><v>' + (Math.round(g * 10000) / 10000) + '</v></c>';
+                cells += '<c r="' + ref + '" s="' + XF.pct + '"><f>' + esc(nf('IF(' + prevRef + '=0,0,(' + cur + '-' + prevRef + ')/ABS(' + prevRef + '))')) + '</f><v>' + (Math.round(g * 10000) / 10000) + '</v></c>';
               }
               return;
             }
@@ -466,7 +488,7 @@
               var range = cellRef(i, firstData) + ':' + cellRef(i, lastData);
               var cache = b.totalCache && typeof b.totalCache[i] === 'number' && isFinite(b.totalCache[i])
                 ? '<v>' + b.totalCache[i] + '</v>' : '';
-              tcells += '<c r="' + ref + '" s="' + (col.type === 'pct' ? XF.pct : XF.totalNumber) + '"><f>' + fn + '(' + range + ')</f>' + cache + '</c>';
+              tcells += '<c r="' + ref + '" s="' + (col.type === 'pct' ? XF.pct : XF.totalNumber) + '"><f>' + esc(nf(fn + '(' + range + ')')) + '</f>' + cache + '</c>';
             } else {
               tcells += '<c r="' + ref + '" s="' + XF.totalLabel + '"/>';
             }
@@ -803,6 +825,8 @@
     sheetXml: sheetXml,
     stylesXml: stylesXml,
     colLetter: colLetter,
+    blockRows: blockRows,
+    rowsUsed: rowsUsed,
     XF: XF
   };
 })(window);

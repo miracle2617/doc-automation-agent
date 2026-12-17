@@ -272,6 +272,7 @@
     var items = (w.items || []).slice();
     var figs = (w.figures || []).slice();
     var stats = (w.stats || []).slice();
+    var deep = (w.sections || []).slice();
     var capItems = opt.capItems || 8;
     var capFig = opt.capFig || 6;
     var groups = { wiki: [], academic: [], news: [] };
@@ -282,16 +283,57 @@
       else groups.news.push(it);
     });
 
+    /* 비교표 — 같은 지표를 두 대상에서 각각 확인한 것만 넣는다 */
+    if (w.compare && (w.compare.rows || []).length) {
+      var names = w.compare.targets || [];
+      var cols = ['지표'].concat(names).concat(['출처']);
+      out.push({
+        heading: '비교 — ' + names.join(' · '),
+        takeaway: names.join(' vs ') + ' · 지표 ' + w.compare.rows.length + '개',
+        lead: names.join('과 ') + '를 같은 지표로 나란히 놓았습니다. 두 원문에서 모두 확인된 값만 넣고, 확인되지 않은 칸은 — 로 두었습니다.',
+        table: {
+          cols: cols,
+          rows: w.compare.rows.slice(0, 7).map(function (r) {
+            return [r.metric].concat(r.values.map(function (v) { return cut(v, 20); })).concat([cut((r.sources || []).join(' / '), 34)]);
+          }),
+          weights: [1.5].concat(names.map(function () { return 1.5; })).concat([2.6]),
+          aligns: ['l'].concat(names.map(function () { return 'r'; })).concat(['l'])
+        }
+      });
+    }
+
     if (groups.wiki.length) {
       var main = groups.wiki[0];
-      out.push({
-        heading: '배경 — ' + cut(main.title, 24),
-        takeaway: cut(main.title, 52),
-        lead: cut(main.snippet, 180),
-        bullets: groups.wiki.slice(1, 4).map(function (it) {
-          return cut((it.title ? it.title + ' — ' : '') + (it.snippet || it.title), 120);
-        })
-      });
+      var mine = deep.filter(function (x) { return (x.provider || '') === '위키백과' || (x.provider || '').indexOf('위키') >= 0; });
+      if (mine.length >= 2) {
+        out.push({
+          heading: '배경 — ' + cut(main.title, 24),
+          takeaway: mine.length + '개 항목 · 원문 문장',
+          lead: cut(main.snippet, 190),
+          bullets: mine.slice(0, 4).map(function (x) {
+            return cut(x.heading + ' — ' + (x.lead || ''), 130);
+          })
+        });
+        out.push({
+          heading: '항목별 확인 내용',
+          takeaway: mine.length + '항목',
+          lead: '백과 본문을 소제목별로 나눠 숫자·연도가 있는 문장을 그대로 옮겼습니다.',
+          table: {
+            cols: ['소제목', '확인 문장', '출처'],
+            rows: mine.slice(0, 6).map(function (x) { return [cut(x.heading, 16), cut(x.lead, 76), cut(x.page || main.title, 18)]; }),
+            weights: [1.5, 5.4, 1.9], aligns: ['l', 'l', 'l']
+          }
+        });
+      } else {
+        out.push({
+          heading: '배경 — ' + cut(main.title, 24),
+          takeaway: cut(main.title, 52),
+          lead: cut(main.snippet, 180),
+          bullets: groups.wiki.slice(1, 4).map(function (it) {
+            return cut((it.title ? it.title + ' — ' : '') + (it.snippet || it.title), 120);
+          })
+        });
+      }
     }
     if (groups.academic.length) {
       out.push({
@@ -375,6 +417,13 @@
   function webKpis(f) {
     var w = f.web;
     if (!w) return [];
+    if (w.compare && (w.compare.rows || []).length) {
+      var first = w.compare.rows[0];
+      var names = w.compare.targets || [];
+      return names.map(function (n, i) {
+        return { label: cut(n, 12), value: cut(first.values[i] || '—', 14), note: first.metric + ' (원문 확인값)' };
+      });
+    }
     if ((w.stats || []).length) {
       return w.stats.slice(0, 4).map(function (x) {
         return { label: cut(x.label, 14), value: x.value, note: (x.year || '') + ' · World Bank' };
@@ -393,13 +442,87 @@
   function webSummary(f) {
     var w = f.web;
     var out = [];
-    (w.figures || []).slice(0, 2).forEach(function (fv) { out.push(cut(fv.label, 108)); });
+    if (w.compare && (w.compare.rows || []).length) {
+      w.compare.rows.slice(0, 2).forEach(function (r) {
+        out.push(r.metric + ': ' + (w.compare.targets || []).map(function (n, i) { return n + ' ' + (r.values[i] || '—'); }).join(', '));
+      });
+    }
+    (w.sections || []).slice(0, 2).forEach(function (x) {
+      if (out.length >= 3) return;
+      var line = cut(x.heading + ' — ' + (x.lead || ''), 108);
+      if (out.indexOf(line) < 0 && x.lead) out.push(line);
+    });
+    (w.figures || []).slice(0, 2).forEach(function (fv) { if (out.length < 3) out.push(cut(fv.label, 108)); });
     (w.items || []).slice(0, 2).forEach(function (it) {
       if (out.length >= 3) return;
       var line = cut(it.title + (it.snippet ? ' — ' + it.snippet : ''), 108);
       if (out.indexOf(line) < 0) out.push(line);
     });
     return uniq(out).slice(0, 3);
+  }
+
+  /* --------------------------------------------------------- 요청 목차 반영
+     '목차: 개요, 평가 기준, 판정 결과 …' 처럼 사용자가 장 구성을 직접 적으면
+     그 순서·제목을 그대로 쓰고, 내용은 이미 만든 장에서 주제가 같은 것을 붙인다. */
+  function outlineTokens(x) {
+    return String(x || '').toLowerCase().replace(/[^가-힣a-z0-9]+/g, ' ').split(' ').filter(function (w) { return w.length >= 2; });
+  }
+  function overlapScore(a, b) {
+    var A = outlineTokens(a), B = outlineTokens(b), n = 0;
+    A.forEach(function (w) {
+      if (B.some(function (x) { return x.indexOf(w) >= 0 || w.indexOf(x) >= 0; })) n += 1;
+    });
+    return n;
+  }
+  function scaffoldSection(title, f, kind) {
+    var bullets = [];
+    if (f.jd) {
+      var jd = f.jd;
+      bullets.push('대상 ' + n0(jd.total) + '명 · ' + (jd.mode === 'grade'
+        ? '등급 ' + jd.ladder.length + '단계'
+        : jd.threshold + '점 기준 ' + jd.yes + ' ' + n0(jd.pass) + '명 · ' + jd.no + ' ' + n0(jd.fail) + '명'));
+      bullets.push('평균 ' + n1(jd.col.avg) + '점 · 최고 ' + n1(jd.col.max) + '점 · 최저 ' + n1(jd.col.min) + '점');
+    }
+    if (f.pivot && f.pivot.groups.length) {
+      bullets.push(f.pivot.rowCol.header + ' ' + n0(f.pivot.groups.length) + '개 · 1위 ' + cut(f.pivot.groups[0].key, 14) + ' ' + n0(f.pivot.groups[0].sum));
+    }
+    if (f.prof) bullets.push('원본 ' + cut(f.sourceLabel, 36) + ' · ' + n0(f.prof.rowCount) + '행 ' + n0(f.prof.colCount) + '열');
+    if (webHas(f.web)) bullets.push('웹 자료 ' + ((f.web.items || []).length + (f.web.stats || []).length) + '건 · 출처 ' + webSourceRows(f.web, 99).length + '곳');
+    if (!bullets.length) bullets.push('요청한 목차 순서대로 이 장을 두었습니다. 확정 수치는 앞 장의 표와 같습니다.');
+    return { heading: title, takeaway: cut(bullets[0], 60), lead: '', bullets: bullets };
+  }
+
+  function applyOutline(sections, plan, f, kind) {
+    var titles = (plan && plan.sections) || [];
+    if (!titles.length || !sections.length) return sections;
+    var pool = sections.slice();
+    var used = {};
+    var slots = titles.map(function (title) {
+      var best = -1, bestScore = 0;
+      pool.forEach(function (sec, i) {
+        if (used[i]) return;
+        var sc = overlapScore(sec.heading, title) * 2 + overlapScore((sec.takeaway || '') + ' ' + (sec.lead || ''), title);
+        if (sc > bestScore) { bestScore = sc; best = i; }
+      });
+      if (best >= 0 && bestScore > 0) {
+        used[best] = 1;
+        return Object.assign({}, pool[best], { heading: title });
+      }
+      return null;
+    });
+    var rest = pool.filter(function (_, i) { return !used[i]; });
+    var out = slots.map(function (sec, i) {
+      if (sec) return sec;
+      if (rest.length) {
+        var next = rest.shift();
+        return Object.assign({}, next, { heading: titles[i] });
+      }
+      return scaffoldSection(titles[i], f, kind);
+    });
+    rest.forEach(function (sec) {
+      out.push(Object.assign({}, sec, { heading: cut(sec.heading + ' (추가)', 44) }));
+    });
+    return out;
   }
 
   /* ------------------------------------------------------------- PPT 모델 */
@@ -620,6 +743,8 @@
       });
     }
 
+    /* 요청에 목차를 직접 적었으면 그 제목·순서로 다시 배치한다 */
+    sections = applyOutline(sections, plan, f, plan.docKind);
     var toc = sections.map(function (sec) { return { title: sec.heading, note: cut(sec.takeaway || sec.lead || '', 44) }; });
     var closing = closingOf(f, plan, kpis, sections);
 
@@ -634,7 +759,7 @@
       summaryPoints: summaryPoints,
       kpis: kpis.slice(0, 4),
       toc: toc,
-      sections: sections.slice(0, 11),
+      sections: sections.slice(0, (plan && plan.sections && plan.sections.length) ? Math.max(11, plan.sections.length + 3) : 11),
       closing: closing,
       images: imgList(f),
       photoNote: f.images.length ? '요청에 함께 올린 사진입니다.' : '',
@@ -949,6 +1074,8 @@
         bullets: ['검색 결과가 없을 때는 수치를 만들지 않습니다.']
       });
     }
+
+    sections = applyOutline(sections, plan, f, kind);
 
     return {
       kind: kind,

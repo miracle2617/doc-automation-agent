@@ -375,10 +375,16 @@
     var valL = pv.valCol ? L(pv.valCol.idx + 1) : '';
     var vRange = valL && pv.valCol ? q(srcName) + '!$' + valL + '$' + firstData + ':$' + valL + '$' + lastData : '';
     var rRange = q(srcName) + '!$' + rowL + '$' + firstData + ':$' + rowL + '$' + lastData;
-    var sumFirst = 9;
+    var sumHead = [
+      { t: 'title', text: '요약 — ' + pv.rowCol.header + '별 ' + pv.fnLabel },
+      { t: 'sub', text: 'SUMIF·AVERAGEIF·RANK.EQ 로 계산합니다. 원본 값을 고치면 그대로 따라옵니다.' },
+      { t: 'space', h: 1 }
+    ];
+    var sumFirst = ATC.xlsx.rowsUsed(sumHead) + 2;   /* 헤더 다음 첫 데이터 행 */
     var sumRows = pv.groups.slice(0, 12).map(function (g, i) {
       var r = sumFirst + i;
       var totalCache = pv.fn === 'average' ? g.avg : g.sum;
+      var totalRowGuess = sumFirst + (pv.groups.length > 12 ? 13 : pv.groups.length);
       var formula = pv.valCol
         ? (pv.fn === 'average' ? 'IFERROR(AVERAGEIF(' + rRange + ',A' + r + ',' + vRange + '),0)'
           : pv.fn === 'count' ? 'COUNTIF(' + rRange + ',A' + r + ')'
@@ -387,7 +393,7 @@
       return [
         g.key,
         fCell(formula, totalCache === null ? 0 : Math.round(totalCache * 100) / 100, pv.fn === 'average' ? XL.decimal : XL.number),
-        fCell('IFERROR(B' + r + '/$B$' + (sumFirst + pv.groups.length) + ',0)', pct(g.sum, pv.total), XL.pct),
+        fCell('IFERROR(B' + r + '/$B$' + totalRowGuess + ',0)', pct(g.sum, pv.total), XL.pct),
         fCell('IFERROR(RANK.EQ(B' + r + ',$B$' + sumFirst + ':$B$' + (sumFirst + Math.min(12, pv.groups.length) - 1) + ',0),0)',
           rankOf(pv.groups, g), XL.center)
       ];
@@ -397,27 +403,23 @@
       var rest = pv.groups.slice(12);
       sumRows.push([
         '외 ' + rest.length + '곳',
-        fCell('SUM(B' + sumFirst + ':B' + (sumFirst + 11) + ')', 0, XL.number),
-        fCell('IFERROR(B' + (sumFirst + 12) + '/$B$' + (sumFirst + 13) + ',0)', 0, XL.pct),
+        fCell('SUM(B' + sumFirst + ':B' + (sumFirst + 11) + ')', Math.round(rest.reduce(function (a, g) { return a + (pv.fn === 'average' ? (g.avg || 0) : g.sum); }, 0) * 100) / 100, XL.number),
+        fCell('IFERROR(B' + (sumFirst + 12) + '/$B$' + (sumFirst + 13) + ',0)', pct(rest.reduce(function (a, g) { return a + g.sum; }, 0), pv.total), XL.pct),
         fCell('', '', XL.center)
       ]);
     }
     sumRows.push([
       '합계',
       pv.valCol ? fCell('SUM(' + vRange + ')', pv.total, XL.number) : fCell('COUNTA(' + rRange + ')', prof.rowCount, XL.number),
-      fCell('IFERROR(B' + (sumFirst + sumRows.length) + '/$B$' + (sumFirst + sumRows.length) + ',0)', 1, XL.pct),
+      { v: 1, s: XL.pct },
       fCell('', '', XL.center)
     ]);
 
     var totalRowNum = sumFirst + sumRows.length - 1;
-    var dashRow = totalRowNum + 3;
 
     book.sheets.push({
       name: '요약',
-      blocks: [
-        { t: 'title', text: '요약 — ' + pv.rowCol.header + '별 ' + pv.fnLabel },
-        { t: 'sub', text: 'SUMIF·AVERAGEIF·RANK.EQ 로 계산합니다. 원본 값을 고치면 그대로 따라옵니다.' },
-        { t: 'space', h: 1 },
+      blocks: sumHead.concat([
         {
           t: 'table',
           cols: [
@@ -430,49 +432,54 @@
         },
         { t: 'space', h: 1 },
         { t: 'note', text: '합계 행은 원본 전체를 다시 더한 값입니다. 비중은 합계 대비 비율입니다.' }
-      ]
+      ])
     });
 
     /* --- 대시보드 */
-    var kpiRowLabels = '요약!';
-    book.sheets.push({
-      name: '대시보드',
-      blocks: [
-        { t: 'title', text: '대시보드 — ' + plan.title },
-        { t: 'sub', text: 'KPI 와 차트는 요약 시트의 셀을 가리킵니다. 숫자를 바꾸면 그래프도 바뀝니다.' },
-        { t: 'space', h: 1 },
-        {
-          t: 'kpi', items: [
-            { label: '집계 단위', formula: 'COUNTA(요약!A' + sumFirst + ':A' + (sumFirst + Math.min(12, pv.groups.length) - 1) + ')', cached: pv.groups.length },
-            { label: pv.fnLabel, formula: '요약!B' + totalRowNum, cached: pv.total },
-            { label: '1위', formula: 'INDEX(요약!A' + sumFirst + ':A' + (sumFirst + 11) + ',MATCH(MAX(요약!B' + sumFirst + ':B' + (sumFirst + 11) + '),요약!B' + sumFirst + ':B' + (sumFirst + 11) + ',0))', cached: (pv.groups[0] || {}).key || '' },
-            { label: '1위 값', formula: 'MAX(요약!B' + sumFirst + ':B' + (sumFirst + 11) + ')', cached: pv.groups[0] ? (pv.fn === 'average' ? pv.groups[0].avg : pv.groups[0].sum) : 0 }
-          ]
-        },
-        { t: 'space', h: 1 },
-        { t: 'heading', text: '상위 ' + Math.min(8, pv.groups.length) + '곳' },
-        { t: 'grid', rows: [['구분', pv.fnLabel]].concat(pv.groups.slice(0, 8).map(function (g) {
-          return [g.key, pv.fn === 'average' ? Math.round((g.avg || 0) * 10) / 10 : g.sum];
-        })), headerRows: 1, mark: 'dashTop' },
-        { t: 'note', text: '피벗 시트에서 값을 바꾸고 새로 고치면 이 표와 차트가 함께 갱신됩니다.' }
-      ]
+    var groupSpan = Math.min(12, pv.groups.length);
+    var lastGroupRow = sumFirst + groupSpan - 1;
+    var dashBlocks = [
+      { t: 'title', text: '대시보드 — ' + plan.title },
+      { t: 'sub', text: 'KPI 와 차트는 요약 시트의 셀을 가리킵니다. 숫자를 바꾸면 그래프도 바뀝니다.' },
+      { t: 'space', h: 1 },
+      {
+        t: 'kpi', items: [
+          { label: '집계 단위', formula: 'COUNTA(요약!A' + sumFirst + ':A' + lastGroupRow + ')', cached: pv.groups.length },
+          { label: pv.fnLabel, formula: '요약!B' + totalRowNum, cached: pv.total },
+          { label: '1위', formula: 'INDEX(요약!A' + sumFirst + ':A' + lastGroupRow + ',MATCH(MAX(요약!B' + sumFirst + ':B' + lastGroupRow + '),요약!B' + sumFirst + ':B' + lastGroupRow + ',0))', cached: (pv.groups[0] || {}).key || '' },
+          { label: '1위 값', formula: 'MAX(요약!B' + sumFirst + ':B' + lastGroupRow + ')', cached: pv.groups[0] ? (pv.fn === 'average' ? pv.groups[0].avg : pv.groups[0].sum) : 0 }
+        ]
+      },
+      { t: 'space', h: 1 },
+      { t: 'heading', text: '상위 ' + Math.min(8, pv.groups.length) + '곳' }
+    ];
+    var gridFirst = ATC.xlsx.rowsUsed(dashBlocks) + 1;   /* 표 헤더 행 */
+    dashBlocks.push({
+      t: 'grid',
+      rows: [['구분', pv.fnLabel]].concat(pv.groups.slice(0, 8).map(function (g) {
+        return [g.key, pv.fn === 'average' ? Math.round((g.avg || 0) * 10) / 10 : g.sum];
+      })),
+      headerRows: 1, mark: 'dashTop'
     });
+    dashBlocks.push({ t: 'note', text: '피벗 시트에서 값을 바꾸고 새로 고치면 이 표와 차트가 함께 갱신됩니다.' });
+    book.sheets.push({ name: '대시보드', blocks: dashBlocks });
 
-    /* 대시보드 차트: 상위 그룹 막대 + 그룹 수 파이 대신 도넛(비중 상위 5) */
+    var dashFirst = gridFirst + 1;
+    var dashLast = gridFirst + Math.min(8, pv.groups.length);
     book.charts.push({
       sheetIndex: 3, type: 'bar', title: pv.rowCol.header + '별 ' + pv.fnLabel,
       catCol: 'A', cats: pv.groups.slice(0, 8).map(function (g) { return g.key; }),
       series: [{ name: pv.fnLabel, col: 'B', values: pv.groups.slice(0, 8).map(function (g) { return pv.fn === 'average' ? Math.round((g.avg || 0) * 10) / 10 : g.sum; }) }],
-      firstRow: dashRow + 2, lastRow: dashRow + 1 + Math.min(8, pv.groups.length), dataLabels: true, legend: 'none'
+      firstRow: dashFirst, lastRow: dashLast, dataLabels: true, legend: 'none'
     });
 
-    /* 비중 상위 5곳 도넛 — 대시보드 보조 차트 */
+    /* 상위 5곳 도넛 — 같은 표의 앞 5행을 그대로 쓴다 */
     var top5 = pv.groups.slice(0, 5);
     book.charts.push({
-      sheetIndex: 3, type: 'pie', title: '상위 5곳 비중',
-      catCol: 'D', cats: top5.map(function (g) { return g.key; }),
-      series: [{ name: '비중', col: 'E', values: top5.map(function (g) { return Math.round((pv.fn === 'average' ? g.avg : g.sum) * 10) / 10; }) }],
-      firstRow: dashRow + 2, lastRow: dashRow + 1 + top5.length, dataLabels: true, legend: 'right'
+      sheetIndex: 3, type: 'doughnut', title: '상위 5곳 비중',
+      catCol: 'A', cats: top5.map(function (g) { return g.key; }),
+      series: [{ name: pv.fnLabel, col: 'B', values: top5.map(function (g) { return Math.round((pv.fn === 'average' ? g.avg : g.sum) * 10) / 10; }) }],
+      firstRow: dashFirst, lastRow: dashFirst + top5.length - 1, dataLabels: true, legend: 'right'
     });
 
     /* --- 수식 안내 */
@@ -629,7 +636,7 @@
         sheetIndex: 3, type: 'col', title: keyCat.header + '별 ' + keyNum.header,
         catCol: 'A', cats: groups.slice(0, 8).map(function (g) { return g.key; }),
         series: [{ name: keyNum.header, col: 'B', values: groups.slice(0, 8).map(function (g) { return Math.round(g.sum * 100) / 100; }) }],
-        firstRow: 6, lastRow: 5 + Math.min(8, groups.length), dataLabels: true, legend: 'none'
+        firstRow: 5, lastRow: 4 + Math.min(8, groups.length), dataLabels: true, legend: 'none'
       });
     }
 
@@ -813,25 +820,36 @@
     var stats = (w.stats || []).slice(0, 8);
     var figs = (w.figures || []).slice(0, 16);
     var queries = (w.queries || []).map(function (q) { return q.q; }).join(' · ');
-
-    var itemRows = items.map(function (it, i) {
-      return [i + 1, s(it.provider) || '자료', s(it.title), s(it.snippet), s(it.date) || '—', s(it.url)];
-    });
-    var statRows = stats.map(function (x, i) {
-      return [i + 1, s(x.source) || 'World Bank', s(x.label), s(x.value), s(x.year) || '—', s(x.url)];
-    });
-    var figRows = figs.map(function (fv, i) {
-      return [i + 1, s(fv.provider) || s(fv.source) || '자료', s(fv.label), s(fv.value), s(fv.source), s(fv.url)];
-    });
-
     var blocks = [
       { t: 'title', text: plan.title + ' — 웹 자료' },
       { t: 'sub', text: (queries ? '검색어: ' + queries + ' · ' : '') + '원문에서 받은 내용만 옮겼습니다.' },
       { t: 'space', h: 1 }
     ];
-    if (itemRows.length) {
-      blocks.push({ t: 'heading', text: '찾은 자료 ' + itemRows.length + '건' });
-      blocks.push({
+    function add(b) { blocks.push(b); }
+    function used() { return ATC.xlsx.rowsUsed(blocks); }
+    var itemFirst = 0, itemLast = 0, figFirst = 0, figLast = 0;
+
+    if (w.compare && (w.compare.rows || []).length) {
+      add({ t: 'heading', text: '비교 — ' + (w.compare.targets || []).join(' · ') });
+      add({
+        t: 'table',
+        cols: [{ label: '지표', type: 'text', width: 16 }]
+          .concat((w.compare.targets || []).map(function (n) { return { label: n, type: 'text', width: 20, wrap: true }; }))
+          .concat([{ label: '출처', type: 'text', width: 40, wrap: true }]),
+        rows: w.compare.rows.map(function (r) {
+          return [r.metric].concat(r.values.map(function (v) { return s(v); })).concat([(r.sources || []).join(' / ')]);
+        }),
+        totals: false,
+        rowHeight: 30
+      });
+      add({ t: 'note', text: '두 원문에서 모두 확인된 값만 비교표에 넣었습니다. 빈 칸(—)은 그 원문에서 해당 수치를 확인하지 못한 것입니다.' });
+      add({ t: 'space', h: 1 });
+    }
+
+    if (items.length) {
+      add({ t: 'heading', text: '찾은 자료 ' + items.length + '건' });
+      itemFirst = used() + 2;
+      add({
         t: 'table',
         cols: [
           { label: 'No', type: 'number', width: 5 },
@@ -841,15 +859,18 @@
           { label: '날짜', type: 'text', width: 11 },
           { label: '주소', type: 'text', width: 44, wrap: true }
         ],
-        rows: itemRows,
+        rows: items.map(function (it, i) {
+          return [i + 1, s(it.provider) || '자료', s(it.title), s(it.snippet), s(it.date) || '—', s(it.url)];
+        }),
         totals: false,
         rowHeight: 42
       });
-      blocks.push({ t: 'space', h: 1 });
+      itemLast = itemFirst + items.length - 1;
+      add({ t: 'space', h: 1 });
     }
-    if (statRows.length) {
-      blocks.push({ t: 'heading', text: '거시 지표' });
-      blocks.push({
+    if (stats.length) {
+      add({ t: 'heading', text: '거시 지표' });
+      add({
         t: 'table',
         cols: [
           { label: 'No', type: 'number', width: 5 },
@@ -859,14 +880,17 @@
           { label: '기준연도', type: 'text', width: 10 },
           { label: '주소', type: 'text', width: 44, wrap: true }
         ],
-        rows: statRows,
+        rows: stats.map(function (x, i) {
+          return [i + 1, s(x.source) || 'World Bank', s(x.label), s(x.value), s(x.year) || '—', s(x.url)];
+        }),
         totals: false
       });
-      blocks.push({ t: 'space', h: 1 });
+      add({ t: 'space', h: 1 });
     }
-    if (figRows.length) {
-      blocks.push({ t: 'heading', text: '확인한 수치' });
-      blocks.push({
+    if (figs.length) {
+      add({ t: 'heading', text: '확인한 수치' });
+      figFirst = used() + 2;
+      add({
         t: 'table',
         cols: [
           { label: 'No', type: 'number', width: 5 },
@@ -876,41 +900,58 @@
           { label: '원문', type: 'text', width: 26, wrap: true },
           { label: '주소', type: 'text', width: 44, wrap: true }
         ],
-        rows: figRows,
+        rows: figs.map(function (fv, i) {
+          return [i + 1, s(fv.provider) || s(fv.source) || '자료', s(fv.label), s(fv.value), s(fv.source), s(fv.url)];
+        }),
         totals: false,
         rowHeight: 32
       });
-      blocks.push({ t: 'space', h: 1 });
+      figLast = figFirst + figs.length - 1;
+      add({ t: 'space', h: 1 });
     }
-    if (itemRows.length || statRows.length || figRows.length) {
-      function countIf(pred) {
-        return items.filter(function (it) { return pred(s(it.provider)); }).length;
+
+    if (itemFirst || figFirst) {
+      var q = function (name) { return "'" + name.replace(/'/g, "''") + "'"; };
+      var self = q('웹 자료');
+      function countProvider(provider, wildcard) {
+        var arg = '"' + provider + (wildcard ? '*' : '') + '"';
+        var parts = [];
+        if (itemFirst) parts.push('COUNTIF(' + self + '!$B$' + itemFirst + ':$B$' + itemLast + ',' + arg + ')');
+        if (figFirst) parts.push('COUNTIF(' + self + '!$B$' + figFirst + ':$B$' + figLast + ',' + arg + ')');
+        return parts.join('+') || '0';
       }
-      var totalRows = itemRows.length + statRows.length + figRows.length;
-      blocks.push({ t: 'space', h: 1 });
-      blocks.push({ t: 'heading', text: '집계 — 이 시트 기준' });
-      blocks.push({
+      function cachedProvider(pred) {
+        return items.filter(function (it) { return pred(s(it.provider)); }).length +
+          figs.filter(function (fv) { return pred(s(fv.provider) || s(fv.source)); }).length;
+      }
+      var totalRows = items.length + stats.length + figs.length;
+      var aaFirst = itemFirst || figFirst;
+      var aaLast = Math.max(itemLast, figLast);
+      add({ t: 'heading', text: '집계 — 이 시트 기준' });
+      add({
         t: 'table',
         cols: [
           { label: '구분', type: 'text', width: 30 },
           { label: '건수', type: 'number', width: 10 }
         ],
         rows: [
-          ['자료 항목', { f: "COUNTA('웹 자료'!$A:$A)", v: totalRows }],
-          ['위키백과', { f: "COUNTIF('웹 자료'!$B:$B,\"위키백과\")", v: countIf(function (p) { return p === '위키백과'; }) }],
-          ['뉴스', { f: "COUNTIF('웹 자료'!$B:$B,\"뉴스*\")", v: countIf(function (p) { return p.indexOf('뉴스') === 0; }) }],
+          ['자료 항목', { f: (itemFirst ? 'COUNT(' + self + '!$A$' + itemFirst + ':$A$' + itemLast + ')' : '') +
+            (figFirst ? (itemFirst ? '+' : '') + 'COUNT(' + self + '!$A$' + figFirst + ':$A$' + figLast + ')' : ''),
+            v: (itemFirst ? items.length : 0) + (figFirst ? figs.length : 0) }],
+          ['위키백과', { f: countProvider('위키백과'), v: cachedProvider(function (p) { return p === '위키백과'; }) }],
           ['해외 문헌', {
-            f: "COUNTIF('웹 자료'!$B:$B,\"OpenAlex\")+COUNTIF('웹 자료'!$B:$B,\"Crossref\")",
-            v: countIf(function (p) { return p === 'OpenAlex' || p === 'Crossref'; })
-          }]
+            f: 'COUNTIF(' + self + '!$B$' + aaFirst + ':$B$' + aaLast + ',"OpenAlex")+COUNTIF(' + self + '!$B$' + aaFirst + ':$B$' + aaLast + ',"Crossref")',
+            v: cachedProvider(function (p) { return p === 'OpenAlex' || p === 'Crossref'; })
+          }],
+          ['웹 자료 합계', { v: totalRows }]
         ],
         totals: false
       });
     }
-    if (!itemRows.length && !statRows.length && !figRows.length) {
-      blocks.push({ t: 'note', text: '공개 API 조회 결과가 없었습니다: ' + (w.errors || []).join(' / ') });
+    if (!items.length && !stats.length && !figs.length) {
+      add({ t: 'note', text: '공개 API 조회 결과가 없었습니다: ' + (w.errors || []).join(' / ') });
     }
-    blocks.push({ t: 'note', text: '원문 주소를 열어 값을 확인하세요. 검색한 자료에 없는 수치는 이 파일에 없습니다.' });
+    add({ t: 'note', text: '원문 주소를 열어 값을 확인하세요. 검색한 자료에 없는 수치는 이 파일에 없습니다.' });
     return { name: '웹 자료', blocks: blocks, showGrid: true };
   }
 
@@ -985,6 +1026,25 @@
       out.book.sheets.push(ws);
       out.webSheet = ws.name;
       if (!out.book.charts || !out.book.charts.length) out.book.charts = out.book.charts || [];
+    }
+
+    /* 어려운 함수(재무·다중조건·조회·날짜·통계·텍스트·논리) 요청 → 전용 시트 */
+    out.functions = [];
+    out.familyChecks = [];
+    if (ATC.formula && plan && ATC.formula.detect(plan.raw || '').length) {
+      var src = null;
+      if (f.prof) {
+        src = {
+          sheet: out.mode === 'judge' ? '평가 결과' : '원본 데이터',
+          first: 5,
+          rows: rowsOf(f.prof)
+        };
+      }
+      var fam = ATC.formula.build(f, plan, src);
+      (fam.sheets || []).forEach(function (sh) { out.book.sheets.push(sh); });
+      out.functions = fam.functions || [];
+      out.familyChecks = fam.checks || [];
+      out.familyLabels = fam.labels || [];
     }
     return out;
   }

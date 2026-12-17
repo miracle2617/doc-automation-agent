@@ -218,10 +218,17 @@
       for (var ci = 0; ci < nCols; ci++) {
         var val = row[ci] === undefined || row[ci] === null ? '' : String(row[ci]);
         var align = isHead ? (ci === 0 ? 'l' : 'r') : (o.aligns && o.aligns[ci] ? o.aligns[ci] : (ci === 0 ? 'l' : 'r'));
+        var size = isHead ? (o.headSize || 8.5) : (o.size || 9);
+        /* 칸 너비·글자 크기로 몇 자까지 들어가는지 재서 자른다 — 긴 문장이 표를 뚫고 나가지 않게 */
+        var colIn = (cols[ci] || inch(1)) / EMU;
+        var perLine = Math.max(4, Math.floor(colIn / (size * 0.0139)));
+        var lines = (o.rowH || 0.3) >= 0.34 ? 2 : 1;
+        var maxChars = Math.max(6, perLine * lines - 1);
+        val = C.truncate(val, maxChars);
         cells.push('<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>' +
           '<a:p><a:pPr algn="' + algnOf(align) + '"><a:buNone/></a:pPr>' +
           run(val, {
-            size: isHead ? (o.headSize || 8.5) : (o.size || 9),
+            size: size,
             bold: isHead,
             color: isHead ? tp.headInk : tp.body,
             font: 'body'

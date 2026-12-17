@@ -23,6 +23,7 @@
     sheetIndex: 0,
     web: true,
     webResult: null,
+    reqs: null,
     adv: { author: '', dept: '', key: '' }
   };
 
@@ -405,6 +406,9 @@
     }
     setBusy(true, state.web ? '자료 찾는 중' : '만드는 중');
     state.out = { ppt: null, word: null, excel: null };
+    state.reqs = null;
+    paintRequirements();
+    var buildErrors = [];
 
     await new Promise(function (r) { setTimeout(r, 30); });
     try {
@@ -462,22 +466,65 @@
       var pptModel = null, wordModel = null;
       drafted.forEach(function (d) { if (d.kind === 'ppt') pptModel = d.model; if (d.kind === 'word') wordModel = d.model; });
 
-      if (state.targets.ppt) {
-        var report = pptModel || ATC.compose.ppt(facts, plan, state.ctx);
-        report.footer = C.truncate(plan.title, 26) + ' · ' + facts.dateLabel;
-        var pack = currentPack();
-        var pptBytes = ATC.pptx.build(report, pack);
-        result.ppt = { model: report, pack: pack, bytes: pptBytes, name: base + '_' + stamp + '.pptx', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
-      }
-      if (state.targets.word) {
-        var wreport = wordModel || ATC.compose.word(facts, plan);
-        var docxBytes = ATC.docx.build(wreport);
-        result.word = { model: wreport, bytes: docxBytes, name: base + '_' + stamp + '.docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
-      }
+      /* 엑셀 모델(수식·시트)은 먼저 만들고, 요청 점검은 이 모델을 실제로 훑어서 한다 */
+      var built = null;
       if (state.targets.excel) {
-        var built = ATC.sheet.build(facts, plan, state.ctx);
-        var xlsxBytes = ATC.xlsx.build(built.book);
-        result.excel = { model: built.book, mode: built.mode, bytes: xlsxBytes, name: base + '_' + stamp + '.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+        try {
+          built = ATC.sheet.build(facts, plan, state.ctx);
+        } catch (err) {
+          console.error(err);
+          buildErrors.push('엑셀 모델: ' + (err && err.message || err));
+        }
+      }
+
+      /* 요청 완수 체크리스트 — 프롬프트 지시를 항목으로 떼어 실제 문서와 대조 */
+      var reqRes = null;
+      if (ATC.requirements) {
+        try {
+          var items = ATC.requirements.decompose($('#prompt').value || text, plan, state.ctx, { targets: state.targets });
+          reqRes = ATC.requirements.verify(items, {
+            plan: plan, facts: facts, web: state.webResult,
+            ppt: pptModel ? { model: pptModel, pack: currentPack() } : null,
+            word: wordModel ? { model: wordModel } : null,
+            excel: built ? { model: built.book, mode: built.mode } : null
+          });
+          ATC.requirements.attach(reqRes, { ppt: pptModel, word: wordModel, book: built ? built.book : null });
+        } catch (err) {
+          console.error(err);
+          reqRes = { items: [], total: 0, met: 0, note: 0, missing: 0, ratio: 100, summary: '점검표를 만들지 못했습니다' };
+        }
+      }
+      state.reqs = reqRes;
+
+      if (state.targets.ppt && pptModel) {
+        try {
+          var report = pptModel;
+          report.footer = C.truncate(plan.title, 26) + ' · ' + facts.dateLabel;
+          var pack = currentPack();
+          var pptBytes = ATC.pptx.build(report, pack);
+          result.ppt = { model: report, pack: pack, bytes: pptBytes, name: base + '_' + stamp + '.pptx', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
+        } catch (err) {
+          console.error(err);
+          buildErrors.push('PPT 파일: ' + (err && err.message || err));
+        }
+      }
+      if (state.targets.word && wordModel) {
+        try {
+          var docxBytes = ATC.docx.build(wordModel);
+          result.word = { model: wordModel, bytes: docxBytes, name: base + '_' + stamp + '.docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+        } catch (err) {
+          console.error(err);
+          buildErrors.push('워드 파일: ' + (err && err.message || err));
+        }
+      }
+      if (state.targets.excel && built) {
+        try {
+          var xlsxBytes = ATC.xlsx.build(built.book);
+          result.excel = { model: built.book, mode: built.mode, functions: built.functions || [], bytes: xlsxBytes, name: base + '_' + stamp + '.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+        } catch (err) {
+          console.error(err);
+          buildErrors.push('엑셀 파일: ' + (err && err.message || err));
+        }
       }
 
       state.out = { ppt: result.ppt || null, word: result.word || null, excel: result.excel || null };
@@ -487,6 +534,7 @@
       var first = state.out.ppt ? 'ppt' : state.out.word ? 'word' : 'excel';
       state.tab = first;
       paintResult();
+      paintRequirements();
       if (window.matchMedia('(max-width: 1080px)').matches) {
         var r = $('#result');
         if (r && r.scrollIntoView) r.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -496,15 +544,60 @@
         var wn = (plan.web.items || []).length + (plan.web.stats || []).length;
         webNote = wn ? ' · 웹 자료 ' + wn + '건 반영' : ' · 웹 자료 없음';
       }
-      toast((polished
-        ? '문서를 만들었습니다 · 문장 ' + polished + '곳을 다듬었습니다(숫자는 그대로).'
-        : '문서를 만들었습니다. 미리보기에서 확인하고 내려받으세요.') + webNote);
+      var reqNote = reqRes && reqRes.total ? ' · 요청 ' + reqRes.total + '건 반영(누락 ' + reqRes.missing + ')' : '';
+      if (buildErrors.length) {
+        toast('일부 문서를 만들지 못했습니다: ' + buildErrors.join(' / '));
+      } else {
+        toast((polished
+          ? '문서를 만들었습니다 · 문장 ' + polished + '곳을 다듬었습니다(숫자는 그대로).'
+          : '문서를 만들었습니다. 미리보기에서 확인하고 내려받으세요.') + webNote + reqNote);
+      }
     } catch (err) {
       console.error(err);
       toast('문서를 만들지 못했습니다: ' + (err.message || err));
     } finally {
       setBusy(false);
     }
+  }
+
+  function paintRequirements() {
+    var el = $('#reqPanel');
+    if (!el) return;
+    var res = state.reqs;
+    if (!res || !res.total) {
+      el.hidden = true;
+      el.innerHTML = '';
+      return;
+    }
+    el.hidden = false;
+    function badge(st) {
+      if (st === 'met') return '<span class="req-badge ok">반영</span>';
+      if (st === 'note') return '<span class="req-badge note">안내</span>';
+      return '<span class="req-badge miss">누락</span>';
+    }
+    var groups = {};
+    (res.items || []).forEach(function (it) {
+      if (!groups[it.group]) groups[it.group] = [];
+      groups[it.group].push(it);
+    });
+    var done = res.met + res.note;
+    var pct = res.total ? Math.round(done / res.total * 100) : 100;
+    var listHtml = Object.keys(groups).map(function (g) {
+      return '<li class="req-group"><b>' + C.escHtml(g) + '</b><ul>' + groups[g].map(function (it) {
+        return '<li class="req-item ' + (it.status || 'note') + '">' + badge(it.status) +
+          '<span class="req-label">' + C.escHtml(it.label) + '</span>' +
+          '<span class="req-ev">' + C.escHtml(it.evidence || '') + '</span></li>';
+      }).join('') + '</ul></li>';
+    }).join('');
+    el.innerHTML = '<div class="req-head">' +
+      '<div class="req-title"><b>요청 완수 점검</b><em>' + C.escHtml(res.summary) + '</em></div>' +
+      '<div class="req-bar" aria-hidden="true"><i style="width:' + pct + '%"></i></div>' +
+      '<button type="button" class="req-toggle" aria-expanded="false">항목 보기 (' + res.total + ')</button>' +
+      '</div>' +
+      (res.missing
+        ? '<p class="req-warn">반영하지 못한 항목 ' + res.missing + '건 — 아래 목록에서 “누락”을 확인하세요.</p>'
+        : '<p class="req-ok">프롬프트에 적은 지시 ' + res.total + '개를 모두 반영했습니다(누락 0).</p>') +
+      '<ul class="req-list" hidden>' + listHtml + '</ul>';
   }
 
   function paintResult() {
@@ -627,6 +720,8 @@
     state.ctx = null;
     state.out = { ppt: null, word: null, excel: null };
     state.webResult = null;
+    state.reqs = null;
+    paintRequirements();
     paintWebProgress(null);
     state.manual = false;
     state.targets = { ppt: true, word: true, excel: true };
@@ -684,6 +779,19 @@
     $('#go').addEventListener('click', generate);
     $('#reset').addEventListener('click', reset);
     $('#dlOne').addEventListener('click', function () { download(state.tab); });
+    var reqPanel = $('#reqPanel');
+    if (reqPanel) {
+      reqPanel.addEventListener('click', function (e) {
+        var btn = e.target.closest ? e.target.closest('.req-toggle') : null;
+        if (!btn) return;
+        var list = $('.req-list', reqPanel);
+        if (!list) return;
+        var open = list.hidden;
+        list.hidden = !open;
+        btn.setAttribute('aria-expanded', String(open));
+        btn.textContent = (open ? '항목 닫기' : '항목 보기') + ' (' + (state.reqs ? state.reqs.total : 0) + ')';
+      });
+    }
 
     $$('#resultTabs .rtab').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -782,7 +890,9 @@
       return { name: o.name, b64: ATC.zip.base64(o.bytes), size: o.bytes.length };
     },
     plan: function () { return ATC.prompt.parse(state.prompt, state.ctx); },
-    facts: function () { return state.facts || null; }
+    facts: function () { return state.facts || null; },
+    requirements: function () { return state.reqs || null; },
+    functions: function () { return (state.out.excel && state.out.excel.functions) || []; }
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

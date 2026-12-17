@@ -267,7 +267,14 @@
     var m = t.match(/목차\s*[:：]\s*([^\n]+)/);
     if (!m) m = t.match(/구성\s*[:：]\s*([^\n]+)/);
     if (m) {
-      out = m[1].split(/[,·\/>→]|\s{2,}/).map(function (x) { return s(x).replace(/^\d+[.)]\s*/, ''); }).filter(function (x) { return x.length >= 2; });
+      var raw = m[1];
+      /* 목차 목록 뒤에 붙는 지시문(…로 구성해서 / …을 포함해 / 만들어줘)을 먼저 끊어 낸다 */
+      raw = raw.split(/\s*(?:로|으로)?\s*(?:구성|작성|만들|정리|포함|넣어|넣고|하여|해서)\s*/)[0];
+      out = raw.split(/[,·\/>→]|\s{2,}/).map(function (x) {
+        return s(x).replace(/^\d+[.)]\s*/, '').replace(/\s+(?:로|으로|을|를|은|는|이|가|와|과)$/, '').trim();
+      }).filter(function (x) {
+        return x.length >= 2 && x.length <= 24 && !/(만들|구성|작성|정리|해줘|주세요|넣어|포함)/.test(x);
+      });
     }
     if (!out.length) {
       var numbered = t.match(/(?:^|\s)(\d+)[.)]\s*([^\d\n]{2,20}?)(?=\s+\d+[.)]\s|$)/g);

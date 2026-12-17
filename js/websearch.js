@@ -27,13 +27,265 @@
     return out;
   }
 
+  /* ------------------------------------------------------- 비교 대상 나누기
+     '삼성전자 vs SK하이닉스', 'A와 B 비교', 'A·B 비교' 처럼 두 개 이상을 세운 요청은
+     대상별로 따로 찾아 같은 지표로 짝지어 비교표를 만든다. */
+  var TARGET_STOP = /^(비교|분석|보고서|자료|조사|동향|전망|현황|시장|산업|기업|주요|최신|뉴스|통계|ppt|워드|엑셀|문서|정리|작성|점수|직원|부서|매출|결과|기준|개요|조치|분포|추이|차트|목차|구성)$/i;
+  /* 대상이 아니라 문서 구성·지표를 가리키는 말은 비교 대상으로 보지 않는다 */
+  var TARGET_GENERIC = /(분포|비교|차트|결과|기준|개요|조치|현황|분석|목차|구성|추이|통계|지표|점수|직원별|부서별|월별|일별|연도별|비중|평균|합계|상위|하위)/;
+
+  function cleanTarget(x) {
+    var v = s(x).replace(/[\"'“”‘’「」『』\[\]()]/g, '').trim();
+    v = v.replace(/\s*(?:vs\.?|VS|대비|대)$/i, '').trim();
+    v = v.replace(/\s*(?:와|과|랑|이랑|및)$/, '').trim();
+    v = v.replace(/\s*(?:를|을|의|에|에서|으로|로|은|는|이|가)$/, '').trim();
+    v = v.replace(/^(?:20\d\d\s*년?도?\s*)/, '').trim();
+    return v;
+  }
+
+  function splitTargets(prompt, plan) {
+    var t = s(prompt);
+    if (!t) return [];
+    var groups = [];
+    function push(list) {
+      var cleaned = list.map(cleanTarget).filter(function (x) {
+        return x.length >= 2 && x.length <= 20 && !TARGET_STOP.test(x) && !TARGET_GENERIC.test(x) && !/[.!?。]$/.test(x);
+      });
+      if (cleaned.length >= 2) groups.push(cleaned);
+    }
+    var m;
+    if ((m = t.match(/([가-힣A-Za-z0-9][^\s,·\/]{1,19})\s*(?:vs\.?|VS)\s*([가-힣A-Za-z0-9][^\s,·\/]{1,19})/))) {
+      push([m[1], m[2]]);
+    }
+    if (!groups.length && (m = t.match(/([가-힣A-Za-z0-9][^\s,·\/]{1,19})\s*(?:와|과|랑|이랑|및)\s*([가-힣A-Za-z0-9][^\s,·\/]{1,19})\s*(?:를|을)?\s*(?:비교|차이|대비|경쟁|분석)/))) {
+      push([m[1], m[2]]);
+    }
+    if (!groups.length && (m = t.match(/([가-힣A-Za-z0-9][^\s,·\/]{1,19})\s*[·,]\s*([가-힣A-Za-z0-9][^\s,·\/]{1,19})\s*(?:를|을)?\s*(?:비교|차이|대비|경쟁)/))) {
+      push([m[1], m[2]]);
+    }
+    if (!groups.length && /비교/.test(t)) {
+      var title = s(plan && plan.title);
+      var parts = title.split(/\s*(?:vs\.?|VS|와|과|·|,|및)\s*/).map(cleanTarget).filter(function (x) { return x.length >= 2 && !TARGET_STOP.test(x) && !TARGET_GENERIC.test(x); });
+      if (parts.length >= 2) groups.push(parts.slice(0, 4));
+    }
+    return groups.length ? groups[0].slice(0, 4) : [];
+  }
+
+  /* --------------------------------------------- 대상별 수집 · 비교표 만들기
+     '삼성전자 vs SK하이닉스'처럼 두 대상을 세운 요청은 각각 따로 찾고,
+     같은 지표(매출·영업이익·점유율…)로 짝지어 비교표를 만든다. 찾은 값만 쓴다. */
+  var METRICS = [
+    { id: 'revenue', label: '매출', re: /(매출|revenue|sales)/i },
+    { id: 'op', label: '영업이익', re: /(영업이익|operating\s*(profit|income))/i },
+    { id: 'net', label: '순이익', re: /(순이익|당기순이익|net\s*(income|profit))/i },
+    { id: 'share', label: '점유율', re: /(점유율|market\s*share|share\s*of)/i },
+    { id: 'cap', label: '시가총액', re: /(시가총액|market\s*cap)/i },
+    { id: 'growth', label: '성장률', re: /(성장률|growth\s*rate|growth)/i },
+    { id: 'employees', label: '직원 수', re: /(직원|임직원|종업원|employees|workforce)/i },
+    { id: 'founded', label: '설립', re: /(설립|창립|founded|established)/i },
+    { id: 'hq', label: '본사', re: /(본사|headquarter)/i },
+    { id: 'rd', label: '연구개발', re: /(연구개발|R&D|research\s*and\s*development)/i },
+    { id: 'export', label: '수출', re: /(수출|export)/i },
+    { id: 'assets', label: '자산 총액', re: /(자산\s*총액|total\s*assets)/i },
+    { id: 'price', label: '가격·단가', re: /(가격|단가|price)/i }
+  ];
+
+  async function runTarget(name, plan) {
+    var out = { name: name, items: [], figures: [], sections: [] };
+    /* 1) Wikidata 구조화 값 — 두 대상을 같은 지표로 비교할 수 있는 근거 (매출·영업이익·직원 수·설립·본사) */
+    try {
+      var wd = await wikidataMetrics(name);
+      if (wd) {
+        out.items.push({ provider: 'Wikidata', title: wd.title || name, url: wd.url, snippet: wd.description || 'Wikidata 항목', date: '' });
+        out.figures = out.figures.concat(wd.figures);
+      }
+    } catch (err) { /* 구조화 값이 없으면 본문에서 찾는다 */ }
+
+    /* 2) 위키백과 본문 — 소제목별 문장과 수치 */
+    var titles = await wikiSearch('ko', name, 2).catch(function () { return []; });
+    var title = titles.filter(function (t) { return s(t).indexOf(name) >= 0; })[0] || titles[0] || name;
+    var page = await wikiPage('ko', title).catch(function () { return null; });
+    var kw = [name].concat('매출 영업이익 점유율 직원 설립 본사 수출 성장률'.split(' '));
+    if (page) {
+      out.items.push({
+        provider: '위키백과',
+        title: page.title,
+        url: page.url,
+        snippet: cut(sentencesOf(page.text).slice(0, 3).join(' '), 240),
+        date: ''
+      });
+      out.figures = out.figures.concat(figuresFrom(page.text, { title: page.title, url: page.url, provider: '위키백과' }, 8, kw));
+      wikiSections(page.text, [name]).slice(0, 3).forEach(function (sec) {
+        var sents = sentencesOf(sec.text).filter(function (x) { return x.length >= 24 && x.length <= 220; });
+        var pick = sents.filter(function (x) { return VALUE_RE.test(x); })[0] || sents[0];
+        if (!pick) return;
+        out.sections.push({ heading: cut(sec.heading, 28), lead: cut(pick, 180), page: page.title, url: page.url, provider: '위키백과', target: name });
+        out.figures = out.figures.concat(figuresFrom(sec.text, { title: page.title, url: page.url, provider: '위키백과' }, 3, kw));
+      });
+    }
+    /* 3) 영어 표기가 있으면 영어 위키백과 첫머리도 본다 (수치가 더 잘 나온다) */
+    try {
+      var en = await resolveEnglish(name);
+      if (en) {
+        var enTitles = await wikiSearch('en', en, 1);
+        if (enTitles.length) {
+          var ep = await wikiPage('en', enTitles[0]);
+          if (ep) {
+            out.items.push({ provider: '위키백과(EN)', title: ep.title, url: ep.url, snippet: cut(sentencesOf(ep.text).slice(0, 3).join(' '), 240), date: '' });
+            out.figures = out.figures.concat(figuresFrom(ep.text, { title: ep.title, url: ep.url, provider: '위키백과(EN)' }, 8, kw.concat(en.split(/\s+/))));
+          }
+        }
+      }
+    } catch (err) { /* 영어판은 덤 */ }
+    out.figures = uniqBy(out.figures, function (f) { return s(f.metric) + '::' + s(f.label); });
+    return out;
+  }
+
+  /* ------------------------------------------- Wikidata 구조화 값(비교용) */
+  var WD_PROPS = [
+    { prop: 'P2139', metric: 'revenue', label: '매출' },
+    { prop: 'P3362', metric: 'op', label: '영업이익' },
+    { prop: 'P2295', metric: 'net', label: '순이익' },
+    { prop: 'P2226', metric: 'cap', label: '시가총액' },
+    { prop: 'P1128', metric: 'employees', label: '직원 수' },
+    { prop: 'P571', metric: 'founded', label: '설립' },
+    { prop: 'P159', metric: 'hq', label: '본사' },
+    { prop: 'P2403', metric: 'assets', label: '자산 총액' }
+  ];
+
+  function shortCurrency(label) {
+    var t = s(label);
+    if (/원/.test(t)) return '원';
+    if (/달러|dollar/i.test(t)) return '달러';
+    if (/엔|yen/i.test(t)) return '엔';
+    if (/유로|euro/i.test(t)) return '유로';
+    if (/위안|yuan/i.test(t)) return '위안';
+    return t;
+  }
+  function fmtAmount(amountStr, unitLabel) {
+    var n = Number(amountStr);
+    if (!isFinite(n)) return '';
+    var u = shortCurrency(unitLabel);
+    var money = /원|달러|엔|유로|위안|파운드|dollar|won|yen|euro|currency/i.test(s(unitLabel));
+    if (!money) return C.fmtNum(n, 0) + (u ? ' ' + u : '');
+    var a = Math.abs(n);
+    if (a >= 1e12) return (n / 1e12).toFixed(2).replace(/\.?0+$/, '') + '조 ' + u;
+    if (a >= 1e8) return (n / 1e8).toFixed(0) + '억 ' + u;
+    return C.fmtNum(n, 0) + ' ' + u;
+  }
+
+  async function wikidataMetrics(name) {
+    var found = await fetchJson('https://www.wikidata.org/w/api.php?action=wbsearchentities' +
+      '&search=' + encodeURIComponent(name) + '&language=ko&uselang=ko&limit=4&format=json&origin=*', null, 6000);
+    var hits = (found.search || []).filter(function (h) {
+      return /(기업|회사|제조|전자|반도체|은행|그룹|company|corporation|manufacturer|business|enterprise|semiconductor)/i.test(s(h.description));
+    });
+    var hit = hits[0] || (found.search || [])[0];
+    if (!hit || !hit.id) return null;
+    var d = await fetchJson('https://www.wikidata.org/w/api.php?action=wbgetentities&ids=' + hit.id +
+      '&props=claims|labels|descriptions&languages=ko|en&format=json&origin=*', null, 8000);
+    var ent = d.entities && d.entities[hit.id];
+    if (!ent) return null;
+    var claims = ent.claims || {};
+    /* 값이 엔티티인 속성(본사·통화)의 이름표를 한 번에 받아 온다 */
+    var needIds = {};
+    WD_PROPS.forEach(function (p) {
+      (claims[p.prop] || []).slice(0, 2).forEach(function (c) {
+        var v = c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value;
+        if (v && v['entity-type'] === 'item' && v.id) needIds[v.id] = 1;
+        if (v && v.unit) {
+          var m = String(v.unit).match(/entity\/(Q\d+)$/);
+          if (m) needIds[m[1]] = 1;
+        }
+      });
+    });
+    var labels = {};
+    var ids = Object.keys(needIds).slice(0, 20);
+    if (ids.length) {
+      try {
+        var ld = await fetchJson('https://www.wikidata.org/w/api.php?action=wbgetentities&ids=' + ids.join('|') +
+          '&props=labels&languages=ko|en&format=json&origin=*', null, 7000);
+        Object.keys(ld.entities || {}).forEach(function (id) {
+          var e = ld.entities[id];
+          labels[id] = (e.labels && (e.labels.ko || e.labels.en) || {}).value || '';
+        });
+      } catch (err) { /* 이름표 없이 숫자만 */ }
+    }
+    function best(prop) {
+      var list = (claims[prop] || []).filter(function (c) {
+        return c.mainsnak && c.mainsnak.snaktype === 'value' && (!c.rank || c.rank !== 'deprecated');
+      });
+      if (!list.length) return null;
+      list.sort(function (a, b) {
+        var qa = (a.qualifiers && a.qualifiers.P585 && a.qualifiers.P585[0].datavalue.value.time) || '';
+        var qb = (b.qualifiers && b.qualifiers.P585 && b.qualifiers.P585[0].datavalue.value.time) || '';
+        if (qa !== qb) return String(qb).localeCompare(String(qa));
+        return (b.rank === 'preferred' ? 1 : 0) - (a.rank === 'preferred' ? 1 : 0);
+      });
+      return list[0];
+    }
+    var title = (ent.labels && (ent.labels.ko || ent.labels.en) || {}).value || hit.label || name;
+    var description = (ent.descriptions && (ent.descriptions.ko || ent.descriptions.en) || {}).value || '';
+    var figures = [];
+    WD_PROPS.forEach(function (p) {
+      var c = best(p.prop);
+      if (!c) return;
+      var v = c.mainsnak.datavalue.value;
+      var year = '';
+      if (c.qualifiers && c.qualifiers.P585 && c.qualifiers.P585[0]) {
+        year = String(c.qualifiers.P585[0].datavalue.value.time || '').slice(1, 5);
+      }
+      var text = '';
+      if (/^P571$/.test(p.prop)) text = String(v.time || '').slice(1, 5) + '년';
+      else if (v['entity-type'] === 'item') text = labels[v.id] || '';
+      else if (v.amount !== undefined) text = fmtAmount(v.amount, labels[String(v.unit || '').replace(/^.*entity\//, '')] || '');
+      if (!text) return;
+      figures.push({
+        metric: p.metric,
+        label: p.label + (year ? ' (' + year + ')' : '') + ' — ' + text,
+        value: text,
+        provider: 'Wikidata',
+        source: title,
+        url: 'https://www.wikidata.org/wiki/' + hit.id,
+        year: year
+      });
+    });
+    return { title: title, description: description, url: 'https://www.wikidata.org/wiki/' + hit.id, figures: figures };
+  }
+
+  function buildCompare(collected, names) {
+    var byName = {};
+    (collected || []).forEach(function (t) { if (t && t.name) byName[t.name] = t; });
+    var rows = [];
+    METRICS.forEach(function (m) {
+      var cells = names.map(function (n) {
+        var t = byName[n] || { figures: [] };
+        var hit = (t.figures || []).filter(function (fv) {
+          return fv.metric === m.id || (!fv.metric && m.re.test(s(fv.label)));
+        })[0];
+        if (!hit) return null;
+        return { value: s(hit.value) || '—', from: cut(hit.label, 90), url: s(hit.url), provider: s(hit.provider) };
+      });
+      var have = cells.filter(Boolean).length;
+      if (have < 2) return;
+      var src = cells.filter(Boolean).map(function (c) { return c.provider + (c.url ? ' · ' + cut(c.url.replace(/^https?:\/\//, ''), 26) : ''); });
+      rows.push({ metric: m.label, values: cells.map(function (c) { return c ? c.value : '—'; }), from: cells.map(function (c) { return c ? c.from : ''; }), sources: uniqBy(src, function (x) { return x; }) });
+    });
+    if (!rows.length) return null;
+    return { targets: names.slice(), rows: rows };
+  }
+
   /* ------------------------------------------------------- 검색이 필요한 요청 */
   var RESEARCH_RE = /(동향|트렌드|추세|시장|산업|업계|전망|현황|통계|조사|분석|비교|경쟁|정책|규제|사례|최신|뉴스|기사|리서치|규모|점유율|기업|브랜드|기술|생태계|규제|수출|수입|물가|금리|환율|투자)/;
   var EXPLICIT_RE = /(알아봐|찾아봐|검색해|조사해|최신\s*정보|자료\s*좀|근거)/;
+  /* 엑셀 함수·수식·피벗만 요청한 경우는 자료 조사가 아니다 — 검색하지 않는다 */
+  var FUNC_ONLY_RE = /(SUMIFS|COUNTIFS|AVERAGEIFS|VLOOKUP|HLOOKUP|XLOOKUP|INDEX|MATCH|PMT|IPMT|PPMT|NPV|IRR|NPER|DATEDIF|EDATE|EOMONTH|NETWORKDAYS|STDEV|PERCENTILE|MEDIAN|RANK\.EQ|IFS|SWITCH|TEXTJOIN|데이터|함수|수식|피벗|스프레드시트)/i;
+  var MARKET_RE = /(동향|시장|산업|업계|전망|뉴스|기사|조사|트렌드|경쟁|점유율|규제|정책|규모|투자\s*동향)/;
 
   function needsSearch(prompt) {
     var t = s(prompt);
     if (!t) return false;
+    if (FUNC_ONLY_RE.test(t) && !MARKET_RE.test(t)) return false;
     return RESEARCH_RE.test(t) || EXPLICIT_RE.test(t);
   }
 
@@ -187,9 +439,37 @@
     });
   }
 
+  /** 본문을 소제목 단위로 나눈다 — 요약 한 줄이 아니라 항목별 근거를 쓰기 위해서 */
+  var SECTION_HINT = /(역사|연혁|현황|시장|규모|실적|재무|제품|서비스|기술|사업|점유|경쟁|전망|투자|수출|매출|인구|정책|규제|논란|비판|수상|각주|참고|외부|같이|history|market|revenue|financial|product|technolog|business|operation|competition|overview|background|structure|performance|service|industry|econom|statistic)/i;
+  var SKIP_SECTION = /^(각주|참고\s*문헌|외부\s*링크|같이\s*보기|둘러보기|분류|주석|references|external links|see also|notes|citations|further reading)$/i;
+
+  function wikiSections(text, keys) {
+    var lines = s(text).split('\n');
+    var out = [], cur = null;
+    lines.forEach(function (line) {
+      var m = line.match(/^\s*(={2,5})\s*(.+?)\s*\1\s*$/);
+      if (m) {
+        if (cur) out.push(cur);
+        cur = { heading: s(m[2]), text: '' };
+        return;
+      }
+      if (!cur) cur = { heading: '개요', text: '' };
+      cur.text += line + ' ';
+    });
+    if (cur) out.push(cur);
+    return out.filter(function (x) {
+      return x.heading && !SKIP_SECTION.test(x.heading) && s(x.text).length >= 60;
+    }).map(function (x) {
+      var score = 0;
+      (keys || []).forEach(function (k) { if (k && x.heading.indexOf(k) >= 0) score += 2; });
+      if (SECTION_HINT.test(x.heading)) score += 2;
+      return Object.assign({}, x, { score: score });
+    }).sort(function (a, b) { return b.score - a.score; });
+  }
+
   function wikiPage(lang, title) {
     var url = 'https://' + lang + '.wikipedia.org/w/api.php?action=query' +
-      '&prop=extracts|info&explaintext=1&exsectionformat=plain&redirects=1&inprop=url' +
+      '&prop=extracts|info&explaintext=1&exsectionformat=wiki&redirects=1&inprop=url' +
       '&titles=' + encodeURIComponent(title) + '&format=json&origin=*';
     return fetchJson(url, null, 9000).then(function (d) {
       var pages = (d.query && d.query.pages) || {};
@@ -231,7 +511,8 @@
     var top = pages.filter(function (x) { return x.score > 0; }).map(function (x) { return x.page; });
     if (!top.length) top = pages.slice(0, 1).map(function (x) { return x.page; });
 
-    var items = [], figures = [];
+    var items = [], figures = [], sections = [];
+    var kw = s(ctx.topic).split(/\s+/).concat(keys).concat(['점유율', '매출', '수출', '성장', '영업이익', '직원']);
     top.forEach(function (p) {
       var lead = sentencesOf(p.text).slice(0, 3).join(' ');
       items.push({
@@ -241,10 +522,26 @@
         snippet: cut(lead || p.text, 260),
         date: ''
       });
-      figures = figures.concat(figuresFrom(p.text, { title: p.title, url: p.url, provider: '위키백과' }, 4,
-        s(ctx.topic).split(/\s+/).concat(['점유율', '매출', '수출', '성장'])));
+      /* 소제목별로 나눠 핵심 문장·수치를 뽑는다 (요약 한 줄이 아니라 근거 단위) */
+      wikiSections(p.text, keys).slice(0, 4).forEach(function (sec) {
+        var sents = sentencesOf(sec.text).filter(function (x) { return x.length >= 24 && x.length <= 220; });
+        var numeric = sents.filter(function (x) { return VALUE_RE.test(x); });
+        var pick = (numeric[0] || sents[0] || '');
+        if (!pick) return;
+        sections.push({
+          heading: cut(sec.heading, 30),
+          lead: cut(pick, 190),
+          bullets: sents.slice(0, 3).filter(function (x) { return x !== pick; }).map(function (x) { return cut(x, 150); }),
+          page: p.title,
+          url: p.url,
+          provider: p.lang === 'en' ? '위키백과(EN)' : '위키백과',
+          hasNumber: numeric.length > 0
+        });
+        figures = figures.concat(figuresFrom(sec.text, { title: p.title, url: p.url, provider: '위키백과' }, 2, kw));
+      });
+      figures = figures.concat(figuresFrom(p.text, { title: p.title, url: p.url, provider: '위키백과' }, 4, kw));
     });
-    return { items: items, figures: figures.slice(0, 8) };
+    return { items: items, figures: figures.slice(0, 12), sections: sections.slice(0, 8) };
   }
 
   /* -------------------------------------------------------------- Wikidata */
@@ -642,6 +939,9 @@
       items: [],
       figures: [],
       stats: [],
+      sections: [],
+      targets: [],
+      compare: null,
       providers: [],
       errors: [],
       tookMs: 0,
@@ -678,6 +978,17 @@
     if (await hasServer()) {
       jobs.unshift({ id: 'server', label: '로컬 검색 서버', cap: 16000, run: function () { return runServer(ctx); } });
     }
+    /* 비교 요청 — 대상별로 따로 찾고 같은 지표로 짝짓는다 */
+    var compareTargets = splitTargets(prompt, plan);
+    if (compareTargets.length >= 2) {
+      compareTargets.forEach(function (name, i) {
+        if (i >= 4) return;
+        jobs.push({
+          id: 'target' + i, label: '대상 ' + name, cap: 20000, target: name,
+          run: function () { return runTarget(name, plan); }
+        });
+      });
+    }
     if (opts.key) {
       out.keyed = true;
       jobs.unshift({ id: 'openai', label: 'OpenAI 웹검색', cap: 24000, run: function () { return runOpenAI(ctx, opts.key); } });
@@ -693,7 +1004,7 @@
         .catch(function (err) { return { job: job, ok: false, error: s(err && err.message) || '실패', ms: Date.now() - t0 }; });
     }));
 
-    var itemLists = [], figureLists = [];
+    var itemLists = [], figureLists = [], sectionLists = [], targetReports = [];
     results.forEach(function (r) {
       var data = r.data || {};
       var items = data.items || [];
@@ -701,11 +1012,13 @@
       if (r.ok) {
         itemLists.push(items);
         figureLists.push(figs);
+        if (data.sections && data.sections.length) sectionLists.push(data.sections);
         if (data.stats && data.stats.length) out.stats = out.stats.concat(data.stats);
+        if (r.job.target) targetReports.push({ name: r.job.target, items: items, figures: figs, sections: data.sections || [] });
       }
       var count = r.ok ? (items.length + figs.length + ((data.stats || []).length)) : 0;
       /* DuckDuckGo 는 덤으로 시도하는 경로 — 비어 있거나 실패해도 문서에는 영향이 없다 */
-      var soft = r.job.id === 'ddg';
+      var soft = r.job.id === 'ddg' || !!r.job.target;
       out.providers.push({
         id: r.job.id,
         label: r.job.label,
@@ -721,8 +1034,18 @@
     out.items = mergeItems(itemLists).slice(0, 18);
     out.figures = uniqBy(figureLists.reduce(function (a, b) { return a.concat(b); }, []), function (f) { return f.label; })
       .map(function (f) { return { label: f.label, value: f.value, source: f.source, url: f.url, provider: f.provider }; })
-      .slice(0, 16);
+      .slice(0, 18);
+    out.sections = uniqBy(sectionLists.reduce(function (a, b) { return a.concat(b); }, []), function (x) {
+      return s(x.page) + '::' + s(x.heading);
+    }).sort(function (a, b) { return (b.hasNumber ? 1 : 0) - (a.hasNumber ? 1 : 0); }).slice(0, 10);
     out.stats = uniqBy(out.stats, function (x) { return x.label; }).slice(0, 6);
+    if (compareTargets.length >= 2) {
+      out.targets = targetReports.map(function (t) {
+        return { name: t.name, items: t.items, figures: t.figures.map(function (fv) { return { label: fv.label, value: fv.value, provider: fv.provider, url: fv.url }; }).slice(0, 8) };
+      });
+      out.compare = buildCompare(out.targets, compareTargets);
+      if (out.compare) out.compare.summary = compareTargets.join(' vs ') + ' · 지표 ' + out.compare.rows.length + '개';
+    }
     out.mode = out.keyed ? 'openai+public' : (out.providers.some(function (p) { return p.id === 'server' && p.count; }) ? 'server+public' : 'public');
     out.tookMs = Date.now() - started;
     if (opts.onProgress) opts.onProgress({ stage: 'done', result: out });
@@ -735,6 +1058,9 @@
     collect: collect,
     figuresFrom: figuresFrom,
     hasServer: hasServer,
+    splitTargets: splitTargets,
+    wikiSections: wikiSections,
+    buildCompare: buildCompare,
     providersOf: function (r) {
       return ((r && r.providers) || []).filter(function (p) { return p.count; }).map(function (p) { return p.label + ' ' + p.count; }).join(' · ');
     },
