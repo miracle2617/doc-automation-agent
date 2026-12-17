@@ -47,6 +47,23 @@
 
   function s(v) { return String(v === null || v === undefined ? '' : v).trim(); }
 
+  /* 한국어 조사만 떼어 낸다 — '평가'의 '가'처럼 낱말 일부는 건드리지 않는다 */
+  function stripParticle(t) {
+    var m = String(t).match(/(으로|로|에서|에게|부터|까지|과|와|랑|을|를|은|는|이|가|의|에|도)$/);
+    if (!m) return t;
+    var p = m[1];
+    var rest = t.slice(0, t.length - p.length);
+    if (rest.length < 2) return t;
+    var code = rest.charCodeAt(rest.length - 1);
+    if (code < 0xAC00 || code > 0xD7A3) return t;
+    var hasBatchim = (code - 0xAC00) % 28 !== 0;
+    var afterBatchim = ['이', '은', '을', '과', '으로', '에서', '에게', '부터', '까지', '도', '의', '에'].indexOf(p) >= 0;
+    var afterVowel = ['가', '는', '를', '와', '로'].indexOf(p) >= 0;
+    if (afterBatchim && !hasBatchim) return t;
+    if (afterVowel && hasBatchim) return t;
+    return rest;
+  }
+
   /* '불합격으로' → '불합격' 처럼 조사·꼬리를 떼어 낸다 */
   function cleanLabel(x) {
     var t = s(x);
@@ -107,11 +124,22 @@
     var m = t.match(/([가-힣A-Za-z0-9()\s·\-]{2,40}?)\s*(보고서|기안서|제안서|회의록)\s*(?:를|을|로|랑|과|와)?/);
     if (m) {
       var cand = cleanTitle(m[1]);
-      cand = cand.replace(/^(오늘|내일|이번\s*주|다음\s*주|내일까지|제발|좀|그|이|저|우리|회사|업무|간단한|자세한|완벽한|깔끔한)\s+/g, '').trim();
+      cand = cand.replace(/^(오늘|내일|이번\s*주|다음\s*주|내일까지|제발|좀|그|이|저|우리|간단한|자세한|완벽한|깔끔한)\s+/g, '').trim();
       if (cand.length >= 2) return cand;
     }
     var m2 = t.match(/^([가-힣A-Za-z0-9()\s·\-]{2,40}?)\s*(?:에\s*대해|에\s*관해|관련|건으로|사안)/);
     if (m2) return cleanTitle(m2[1]);
+    /* '… 만들어줘' 앞의 첫 구절을 제목으로 */
+    var m3 = t.match(/^(.{2,60}?)\s*(?:만들어|작성해|작성|정리해|정리|뽑아|생성해|생성|써\s*줘|부탁)/);
+    if (m3) {
+      var head = m3[1].split(/[,·]/)[0];
+      var cand2 = cleanTitle(head);
+      cand2 = cand2.replace(/\s*(피벗|차트|그래프|대시보드|테이블|슬라이드|자료|문서|파일|엑셀|워드|ppt|피피티|표|시트)\s*$/gi, '').trim();
+      cand2 = cleanTitle(cand2);
+      cand2 = cand2.replace(/^(좀|그|이|저|우리|간단한|자세한|완벽한|깔끔한)\s+/g, '').trim();
+      cand2 = stripParticle(cand2).replace(/\s*(및)$/g, '').trim();
+      if (cand2.length >= 2) return cand2.slice(0, 40);
+    }
     return '';
   }
 
@@ -292,7 +320,7 @@
       var src2 = s(ctx.tables[0].source || ctx.tables[0].name).replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
       if (src2) plan.title = src2;
     }
-    if (!plan.title) plan.title = kind === 'minutes' ? '회의록' : kind === 'draft' ? '업무 기안' : kind === 'proposal' ? '제안' : '업무 보고';
+    if (!plan.title || plan.title.length < 3) plan.title = kind === 'minutes' ? '회의록' : kind === 'draft' ? '업무 기안' : kind === 'proposal' ? '제안' : '업무 보고';
     plan.title = plan.title.replace(/\s{2,}/g, ' ').slice(0, 46);
     return plan;
   }

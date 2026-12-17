@@ -82,7 +82,7 @@
         : '<span class="pack-thumb ph" style="background:#' + (pal.bg || 'E5E7EB') + ';color:#' + (pal.ink || '111') + '">' + (p.name || '').slice(0, 2) + '</span>';
       return '<button type="button" class="pack-card" data-pack="' + p.id + '" aria-pressed="' + (p.id === state.packId) + '">' +
         thumb + (p.recommended ? '<span class="pack-badge">추천</span>' : '') +
-        '<span class="pack-meta"><strong>' + C.escHtml(p.name) + '</strong><em>' + C.escHtml(p.summary || '') + '</em>' +
+        '<span class="pack-meta"><strong>' + C.escHtml(p.name) + '</strong><em>' + C.escHtml(C.truncate(p.summary || '', 52)) + '</em>' +
         '<span class="pack-swatch">' + sw + '</span></span></button>';
     }).join('') || '<p class="pack-empty">해당하는 디자인이 없습니다.</p>';
     $('#packCount').textContent = packs.length + '개';
@@ -218,6 +218,102 @@
     $('.cta-label', btn).textContent = label || '문서 만들기';
   }
 
+  /* ------------------------------------------------------- 문장 다듬기(BYOK)
+     키가 있을 때만, 숫자를 하나도 바꾸지 않는 범위에서 문장만 고친다.
+     숫자가 달라지면 그 필드는 버리고 원문을 그대로 쓴다. */
+  var BANNED_WORDS = ['결론적으로', '종합하면', '살펴보겠습니다', '주목할 만', '시사하는 바가'];
+
+  function numbersIn(text) {
+    return (String(text || '').match(/[0-9]+(?:[.,][0-9]+)?/g) || []).join('|');
+  }
+
+  function polishFields(report) {
+    var out = [];
+    if (report.lead) out.push({ path: 'lead' });
+    (report.summaryPoints || []).forEach(function (_, i) { out.push({ path: 'summaryPoints.' + i, text: report.summaryPoints[i] }); });
+    (report.sections || []).forEach(function (sec, si) {
+      if (sec.lead) out.push({ path: 'sections.' + si + '.lead', text: sec.lead });
+      (sec.bullets || []).forEach(function (b, bi) { out.push({ path: 'sections.' + si + '.bullets.' + bi, text: b }); });
+    });
+    var items = out.map(function (o) {
+      return { path: o.path, text: o.text === undefined ? (o.path === 'lead' ? report.lead : '') : o.text };
+    });
+    return items;
+  }
+
+  function applyPolished(report, items, refined) {
+    var map = {};
+    (refined || []).forEach(function (r) { if (r && r.path) map[r.path] = String(r.text || ''); });
+    var applied = 0;
+    items.forEach(function (it) {
+      var next = map[it.path];
+      if (!next || next.length < 8) return;
+      if (numbersIn(next) !== numbersIn(it.text)) return;   /* 숫자가 바뀌면 버린다 */
+      if (BANNED_WORDS.some(function (w) { return next.indexOf(w) >= 0; })) return;
+      var parts = it.path.split('.');
+      if (parts[0] === 'lead') { report.lead = next; applied++; return; }
+      if (parts[0] === 'summaryPoints') { report.summaryPoints[Number(parts[1])] = next; applied++; return; }
+      if (parts[0] === 'sections') {
+        var sec = report.sections[Number(parts[1])];
+        if (!sec) return;
+        if (parts[2] === 'lead') { sec.lead = next; applied++; return; }
+        if (parts[2] === 'bullets') { sec.bullets[Number(parts[3])] = next; applied++; }
+      }
+    });
+    return applied;
+  }
+
+  async function polishWithAI(reports, key) {
+    if (!key) return 0;
+    var items = [];
+    reports.forEach(function (r, ri) {
+      polishFields(r.model).forEach(function (it) { items.push({ path: ri + '::' + it.path, text: it.text }); });
+    });
+    if (!items.length) return 0;
+    var body = {
+      model: 'gpt-4o-mini',
+      temperature: 0.3,
+      messages: [
+        {
+          role: 'system',
+          content: '당신은 한국 기업 실무 문서 편집자입니다. 주어진 문장을 더 자연스러운 업무 문체로 다듬습니다. ' +
+            '규칙: 1) 숫자·단위·고유명사는 절대 바꾸지 않는다 2) 없는 사실을 더하지 않는다 3) "결론적으로, 종합하면, 살펴보겠습니다, 주목할 만합니다" 같은 상투어를 쓰지 않는다 ' +
+            '4) 문장은 40자 안팎으로 짧게 5) 입력과 같은 JSON 배열 [{path, text}] 로만 답한다'
+        },
+        { role: 'user', content: JSON.stringify(items) }
+      ],
+      response_format: { type: 'json_object' }
+    };
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 12000);
+    try {
+      var res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+        body: JSON.stringify(body),
+        signal: ctrl.signal
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      var data = await res.json();
+      var raw = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
+      var parsed = JSON.parse(raw);
+      var list = parsed.items || parsed.data || parsed;
+      if (!Array.isArray(list)) return 0;
+      var applied = 0;
+      reports.forEach(function (r, ri) {
+        var mine = list.filter(function (x) { return x && String(x.path || '').indexOf(ri + '::') === 0; })
+          .map(function (x) { return { path: String(x.path).slice(String(ri + '::').length), text: x.text }; });
+        var own = polishFields(r.model);
+        applied += applyPolished(r.model, own, mine);
+      });
+      return applied;
+    } catch (e) {
+      return 0;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function generate() {
     if (state.busy) return;
     readPrompt();
@@ -246,15 +342,28 @@
       var stamp = C.fmtDate(new Date()).replace(/-/g, '');
       var result = { plan: plan, facts: facts, files: [] };
 
+      /* 문장 다듬기 — 키가 있을 때만, 숫자는 그대로 */
+      var drafted = [];
+      if (state.targets.ppt) drafted.push({ kind: 'ppt', model: ATC.compose.ppt(facts, plan, state.ctx) });
+      if (state.targets.word) drafted.push({ kind: 'word', model: ATC.compose.word(facts, plan) });
+      var polished = 0;
+      if (state.adv.key) {
+        setBusy(true, '문장 다듬는 중');
+        polished = await polishWithAI(drafted, state.adv.key);
+        setBusy(true, '만드는 중');
+      }
+      var pptModel = null, wordModel = null;
+      drafted.forEach(function (d) { if (d.kind === 'ppt') pptModel = d.model; if (d.kind === 'word') wordModel = d.model; });
+
       if (state.targets.ppt) {
-        var report = ATC.compose.ppt(facts, plan, state.ctx);
+        var report = pptModel || ATC.compose.ppt(facts, plan, state.ctx);
         report.footer = C.truncate(plan.title, 26) + ' · ' + facts.dateLabel;
         var pack = currentPack();
         var pptBytes = ATC.pptx.build(report, pack);
         result.ppt = { model: report, pack: pack, bytes: pptBytes, name: base + '_' + stamp + '.pptx', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
       }
       if (state.targets.word) {
-        var wreport = ATC.compose.word(facts, plan);
+        var wreport = wordModel || ATC.compose.word(facts, plan);
         var docxBytes = ATC.docx.build(wreport);
         result.word = { model: wreport, bytes: docxBytes, name: base + '_' + stamp + '.docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
       }
@@ -275,7 +384,9 @@
         var r = $('#result');
         if (r && r.scrollIntoView) r.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
-      toast('문서를 만들었습니다. 미리보기에서 확인하고 내려받으세요.');
+      toast(polished
+        ? '문서를 만들었습니다 · 문장 ' + polished + '곳을 다듬었습니다(숫자는 그대로).'
+        : '문서를 만들었습니다. 미리보기에서 확인하고 내려받으세요.');
     } catch (err) {
       console.error(err);
       toast('문서를 만들지 못했습니다: ' + (err.message || err));
@@ -305,7 +416,7 @@
     var plan = state.plan || {};
     var metaBits = ['<b>' + C.escHtml(plan.title || '') + '</b>'];
     if (state.facts && state.facts.hasData) metaBits.push('자료: ' + C.escHtml(C.truncate(state.facts.sourceLabel, 44)));
-    else metaBits.push('자료 없이 요청만으로 구성 — 수치는 입력 항목으로 남겼습니다');
+    else metaBits.push('요청만으로 구성 · 수치는 입력 항목');
     metaBits.push('기준일 ' + C.fmtDate(new Date()));
     $('#previewMeta').innerHTML = metaBits.map(function (m) { return '<span>' + m + '</span>'; }).join('');
 

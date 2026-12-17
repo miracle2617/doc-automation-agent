@@ -6,6 +6,8 @@
 - 라이브: https://miracle2617.github.io/doc-automation-agent/
 - 저장소: https://github.com/miracle2617/doc-automation-agent
 
+![문서 자동화](docs/screenshots/01-studio.png)
+
 ## 3단계 사용법
 
 1. **무엇을 만들까요** — 하고 싶은 일을 한두 문장으로 적습니다.
@@ -86,6 +88,8 @@ python3 tests/export_docs.py     # 브라우저에서 8개 시나리오 → 20�
 python3 tests/qa_ooxml.py        # ZIP 무결성 + ISO/IEC 29500 XSD + OPC 정합성
 python3 tests/qa_open.py         # openpyxl · python-docx · python-pptx 교차 열기 + 문체
 python3 tests/qa_ui.py           # 화면 1440 / 390 — 콘솔 오류 0 · 가로 스크롤 0
+python3 tests/qa_edge.py         # 사진·스캔PDF·확장자 바꾼 파일·3,000행·주입(XSS)
+python3 tests/qa_fidelity.py     # 고른 디자인 팩의 색이 .pptx 실제 색과 같은지
 python3 tests/qa_python.py       # Python 엔진 시나리오
 ```
 
@@ -96,14 +100,24 @@ python3 tests/qa_python.py       # Python 엔진 시나리오
 | 교차 열기 (openpyxl·python-docx·python-pptx) | **실패 0**, 상투어 **0** |
 | 화면 (1440 / 390) | 콘솔 오류 **0**, 가로 스크롤 **0** |
 | Python 엔진 | 9개 파일 위반 **0** |
+| 예외·경계 | 사진 삽입·스캔 PDF 안내·확장자 오판별·3,000행 0.3초·주입 무해화 모두 통과 |
+| 팩 충실도 | 8팩 색상 불일치 **0** |
 
 브라우저 테스트는 `playwright` 가 필요합니다. 이 환경에서 Chromium 이 `libnspr4` 를 찾지 못하면
 `LD_LIBRARY_PATH=/workspace/.libs/usr/lib/x86_64-linux-gnu` 를 붙여 실행하세요.
+
+## 고급 설정 (선택)
+
+- **작성자 · 부서** — 문서 정보표에 들어갑니다. 비워 두면 `—` 로 남습니다.
+- **OpenAI API 키** — 넣으면 문장만 다듬습니다. 숫자·단위가 하나라도 바뀌면 그 문장은 버리고 원문을 유지합니다.
+  키는 이 브라우저(localStorage)에만 저장되고 서버로 가지 않습니다. 키가 없으면 이 단계를 건너뜁니다.
+  (이 저장소를 만든 환경에는 키가 없어 실제 호출은 시험하지 못했고, 키 없이 도는 경로만 검증했습니다.)
 
 ## 제한
 
 - 숫자는 올린 자료와 요청에 적힌 값만 씁니다. 자료가 없으면 수치를 만들지 않고 입력 항목으로 남깁니다.
 - 스캔 이미지 PDF(글자 레이어 없음)는 읽지 않고 안내합니다. 사진으로 올리면 문서에 삽입됩니다.
+- GitHub Pages 는 저장소 설정에서 한 번 켜야 합니다: Settings → Pages → Source `Deploy from a branch` → `main` / `(root)`.
 - 네이티브 피벗·차트는 OOXML 규격으로 직접 만듭니다. 이 환경에 MS Office 가 없어 XSD·openpyxl·
   python-pptx 교차 열기로 검증했으며, 실제 Excel 에서 열 때 피벗은 자동 새로 고침됩니다.
 - PPT 서체는 임베드하지 않습니다. 팩이 지정한 서체가 없으면 설치된 근사 서체로 매핑합니다.
