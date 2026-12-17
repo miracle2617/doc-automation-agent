@@ -642,7 +642,7 @@
       host.appendChild(makeFacts('word', state.out.word.model));
     } else if (state.tab === 'excel' && state.out.excel) {
       host.innerHTML = ATC.preview.excel(state.out.excel.model, state.sheetIndex);
-      $('#previewFoot').innerHTML = '<div>' + state.out.excel.model.sheets.length + '시트 · ' + (state.out.excel.mode === 'judge' ? '판정 수식' : state.out.excel.mode === 'pivot' ? '피벗·대시보드' : state.out.excel.mode === 'data' ? '자료 집계' : state.out.excel.mode === 'web' ? '웹 자료' : '입력 양식') + (state.out.excel.mode === 'web' ? ' · 출처 시트 포함' : ' · 수정하면 다시 계산됩니다') + '</div>';
+      $('#previewFoot').innerHTML = '<div>' + state.out.excel.model.sheets.length + '시트 · ' + (state.out.excel.mode === 'judge' ? '판정 수식' : state.out.excel.mode === 'pivot' ? '피벗·대시보드' : state.out.excel.mode === 'data' ? '자료 집계' : state.out.excel.mode === 'web' ? '웹 자료' : state.out.excel.mode === 'functions' ? '함수 워크북(입력하면 계산)' : '입력 양식') + (state.out.excel.mode === 'web' ? ' · 출처 시트 포함' : ' · 수정하면 다시 계산됩니다') + '</div>';
       host.appendChild(makeFacts('excel', state.out.excel.model));
       $$('.sheet-tab', host).forEach(function (b) {
         b.addEventListener('click', function () {

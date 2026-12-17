@@ -1020,7 +1020,16 @@
     if (f.jd) out = { book: judgeBook(f, plan), mode: 'judge' };
     else if (f.pivot && f.pivot.groups.length) out = { book: pivotBook(f, plan), mode: 'pivot' };
     else if (f.prof) out = { book: dataBook(f, plan), mode: 'data' };
-    else out = webBook(f, plan) || { book: templateBook(f, plan), mode: 'template' };
+    else {
+      var wb = webBook(f, plan);
+      if (wb) out = wb;
+      else if (ATC.formula && plan && ATC.formula.detect(plan.raw || '').length) {
+        /* 함수만 요청한 경우 — 빈 작성 양식 대신 함수 시트를 본문으로 둔다 */
+        out = { book: { title: plan.title, sheets: [], charts: [], pivots: [] }, mode: 'functions' };
+      } else {
+        out = { book: templateBook(f, plan), mode: 'template' };
+      }
+    }
     var ws = webSheet(f, plan);
     if (ws) {
       out.book.sheets.push(ws);
@@ -1045,6 +1054,9 @@
       out.functions = fam.functions || [];
       out.familyChecks = fam.checks || [];
       out.familyLabels = fam.labels || [];
+    }
+    if (out.book.sheets.length && !out.book.sheets.some(function (sh) { return sh.tabSelected; })) {
+      out.book.sheets[0].tabSelected = true;
     }
     return out;
   }

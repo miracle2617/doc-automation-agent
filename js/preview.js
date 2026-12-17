@@ -281,11 +281,18 @@
     if (cell && typeof cell === 'object') {
       var v = cell.v;
       if (v === '' || v === null || v === undefined) return { text: '', num: false };
-      if (typeof v === 'number') return { text: type === 'pct' ? (v * 100).toFixed(1) + '%' : (type === 'decimal' ? C.fmtNum(v, 1) : C.fmtNum(v, 0)), num: true };
+      if (typeof v === 'number') return { text: fmtCellNum(v, type), num: true };
       return { text: String(v), num: false };
     }
-    if (typeof cell === 'number') return { text: type === 'pct' ? (cell * 100).toFixed(1) + '%' : (type === 'decimal' ? C.fmtNum(cell, 1) : C.fmtNum(cell, 0)), num: true };
+    if (typeof cell === 'number') return { text: fmtCellNum(cell, type), num: true };
     return { text: s(cell), num: false };
+  }
+
+  /* 엑셀 셀 표시 — 소수 칸이라도 정수값이면 정수로(47,625,000.0 → 47,625,000) */
+  function fmtCellNum(v, type) {
+    if (type === 'pct') return (v * 100).toFixed(1) + '%';
+    if (type === 'decimal') return Number.isInteger(v) ? C.fmtNum(v, 0) : C.fmtNum(v, 1);
+    return C.fmtNum(v, 0);
   }
 
   function sheetHtml(book, index) {
@@ -311,7 +318,11 @@
         push((b.items || []).map(function (it) { return { text: it.label, cls: 'kpil' }; }));
         push((b.items || []).map(function (it) {
           var v = it.formula ? it.cached : it.value;
-          return { text: (v === '' || v === null || v === undefined) ? '—' : String(v), cls: 'kpiv', num: true };
+          var text;
+          if (v === '' || v === null || v === undefined) text = '—';
+          else if (typeof v === 'number') text = Number.isInteger(v) ? C.fmtNum(v, 0) : C.fmtNum(v, 2);
+          else text = String(v);
+          return { text: text, cls: 'kpiv', num: true };
         }));
         return;
       }
