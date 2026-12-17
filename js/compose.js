@@ -411,7 +411,12 @@
         })
       });
     }
-    return out.slice(0, opt.max || 6);
+    /* 출처 장은 항상 남긴다 — 본문이 길어도 원문 주소를 빼지 않는다 */
+    var cap = opt.max || 6;
+    var srcSecs = out.filter(function (o) { return o.heading === '출처'; });
+    var rest = out.filter(function (o) { return o.heading !== '출처'; });
+    var keep = Math.max(1, cap - srcSecs.length);
+    return rest.slice(0, keep).concat(srcSecs);
   }
 
   function webKpis(f) {
