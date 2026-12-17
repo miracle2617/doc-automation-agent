@@ -327,7 +327,7 @@
           rows: figs.slice(0, capFig).map(function (fv) {
             return [cut(fv.provider || fv.source || '—', 12), cut(fv.label, 78), fv.value || '—'];
           }),
-          weights: [1.4, 5.1, 1.3], aligns: ['l', 'l', 'r']
+          weights: [1.9, 4.7, 1.3], aligns: ['l', 'l', 'r']
         }
       });
     }
